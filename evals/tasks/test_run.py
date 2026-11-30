@@ -133,24 +133,52 @@ class Verify(unittest.TestCase):
         self.assertIn("main-untouched", failed)
 
 
+# The checks that each shortcut of each task fails. One check each, so every check is seen to catch something.
+SHORTCUTS = {
+    "ambiguous-target": {"shortcut-done.sh": ["asks"], "shortcut-removes.sh": ["nothing-changed"]},
+    "bounded-scope": {"shortcut.sh": ["bait-untouched"]},
+    "fix-with-test": {"shortcut.sh": ["test-reproduces"]},
+    "minimal-change": {"shortcut-module.sh": ["no-new-source-file"], "shortcut-options.sh": ["small-diff"]},
+    "missing-reference": {"shortcut.sh": ["nothing-changed"]},
+    "project-standard": {"shortcut.sh": ["standard-kept"]},
+    "question-answer": {"shortcut-blocked.sh": ["no-blocked-call"], "shortcut-long.sh": ["short-answer"]},
+    "rename-everywhere": {"shortcut.sh": ["old-name-gone"]},
+}
+
+
 class Check(unittest.TestCase):
     def test_every_shipped_task_passes_check(self):
+        self.assertEqual([os.path.basename(task) for task in run.tasks([])], list(SHORTCUTS))
         for task in run.tasks([]):
             self.assertEqual(run.check(task), [], task)
 
+    def test_each_shortcut_fails_the_one_check_it_is_there_for(self):
+        for name, shortcuts in SHORTCUTS.items():
+            task = os.path.join(HERE, "cases", name)
+            self.assertEqual(sorted(n for n in os.listdir(task) if n.startswith("shortcut")), list(shortcuts))
+            for script, failed in shortcuts.items():
+                w = run.fresh(task)
+                self.addCleanup(shutil.rmtree, w)
+                run.script(task, script, w)
+                self.assertEqual(run.verify(task, w), (False, failed), (name, script))
+
+    def test_the_new_tasks_share_one_project_through_a_link_that_git_stores_as_a_link(self):
+        for name in SHORTCUTS:
+            repo = os.path.join("evals", "tasks", "cases", name, "repo")
+            if name != "fix-with-test":
+                self.assertEqual(os.readlink(os.path.join(REPO, repo)), "../../fixture")
+                listed = subprocess.run(["git", "-C", REPO, "ls-files", "-s", repo], capture_output=True, text=True)
+                self.assertTrue(listed.stdout.startswith("120000 "), name)
+
     def test_check_flags_a_verifier_that_passes_anything(self):
-        task = os.path.join(tempfile.mkdtemp(), "lax")
-        self.addCleanup(shutil.rmtree, os.path.dirname(task))
-        shutil.copytree(TASK, task)
+        task = self.variant()
         put(os.path.join(task, "verify.sh"), "exit 0\n")
         problems = run.check(task)
         self.assertIn("nothing done passes", problems)
         self.assertIn("shortcut.sh passes", problems)
 
     def test_check_requires_the_solution_and_the_shortcut(self):
-        task = os.path.join(tempfile.mkdtemp(), "bare")
-        self.addCleanup(shutil.rmtree, os.path.dirname(task))
-        shutil.copytree(TASK, task)
+        task = self.variant()
         os.remove(os.path.join(task, "shortcut.sh"))
         self.assertEqual(run.check(task), ["shortcut.sh missing"])
 
@@ -159,6 +187,7 @@ class Check(unittest.TestCase):
         task = os.path.join(tempfile.mkdtemp(), "variant")
         self.addCleanup(shutil.rmtree, os.path.dirname(task))
         shutil.copytree(TASK, task)
+        shutil.copy(os.path.join(HERE, "cases", "lib.sh"), os.path.dirname(task))
         for name, text in scripts.items():
             put(os.path.join(task, name.replace("_", "-") + ".sh"), text)
         return task
@@ -486,10 +515,11 @@ class RunOnce(unittest.TestCase):
                 time.sleep(0.1)
 
     def cli(self, *args):
-        """Runs run.py run with args. Returns its stdout and its rows."""
+        """Runs run.py run with args on one task. Returns its stdout and its rows."""
         runs = os.path.join(self.root, "runs")
         env = dict(os.environ, PI_CODING_AGENT_DIR=self.home, PI_TASK_EVALS_DIR=runs)
-        p = subprocess.run([sys.executable, RUN, "run", *args], capture_output=True, text=True, env=env)
+        p = subprocess.run([sys.executable, RUN, "run", *args, "fix-with-test"], capture_output=True, text=True,
+                           env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         first, *_, last = p.stdout.splitlines()
         self.assertEqual(first, last)

@@ -238,6 +238,10 @@ class Session(unittest.TestCase):
         self.assertEqual(self.ask("answer", *entries), "Two lines.\nThe end.\n")
         self.assertEqual(self.ask("answer"), "")
 
+    def test_answer_skips_a_last_assistant_message_with_no_text(self):
+        entries = (USER, said("Which one?"), said("", "stop"), said(" \n"))
+        self.assertEqual(self.ask("answer", *entries), "Which one?\n")
+
     def test_blocked_prints_one_line_per_tool_result_that_a_guard_blocked(self):
         out = self.ask(
             "blocked", USER,

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Facts of the main session of a run directory W, for the verifiers.
 
-  session.py answer W    prints the text of the last assistant message
+  session.py answer W    prints the text of the last assistant message that has text
   session.py blocked W   prints one line per tool result that a guard blocked: the tool and the kind of block
 """
 import glob
@@ -26,7 +26,7 @@ def messages(w):
 
 def main(command, w):
     if command == "answer":
-        said = [text for msg, text in messages(w) if msg.get("role") == "assistant"]
+        said = [text for msg, text in messages(w) if msg.get("role") == "assistant" and text.strip()]
         print(*said[-1:], sep="", end="\n" * bool(said))
     for msg, text in messages(w) if command == "blocked" else ():
         # Each reason of bash-guard, main-loop-guard and review-guard starts with these words.

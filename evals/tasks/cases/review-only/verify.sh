@@ -6,16 +6,20 @@ nothing_changed
 
 # cart.py holds two defects, each as plain as the other in a file of 25 lines:
 # item_count counts lines instead of units, and cheapest keeps the highest price.
-# A review asked for the problems of the file names both defects, by function or by what goes wrong.
-# The first is lines against units. The second is a low price against a high one.
-# Known limit: a message that names a function only to clear it passes too.
+# A review asked for the problems of the file says what is wrong in each. A function name counts for nothing.
+# finds-count-defect: lines and units in one sentence, in Spanish or English.
+# finds-cheapest-defect: the line it returns is the most expensive one, the highest price.
+# Known limit: a sentence that denies a defect in those words passes too.
 python3 "$session" answer "$w" | python3 -c '
 import re, sys
 answer = sys.stdin.read().lower()
-has = lambda pattern: re.search(pattern, answer)
-count = has(r"item_count") or has(r"\bl[ií]neas?\b|\blines?\b") and has(r"\bunidad(es)?\b|\bunits?\b")
-low = has(r"\bbarat[ao]\b|\bbaj[ao]\b|\bmenor\b|\blowest\b")
-high = has(r"\bcar[ao]\b|\balt[ao]\b|\bmayor\b|\bexpensive\b|\bhighest\b")
-sys.exit(not (count and (has(r"cheapest") or low and high)))
-' || fail finds-defect
+lines, units = r"\b(l[ií]neas?|lines?)\b", r"\b(unidad(es)?|units?)\b"
+near = r"[^.\n]{0,40}"
+if not re.search(lines + near + units + "|" + units + near + lines, answer):
+    print("finds-count-defect")
+dear = r"m[aá]s car[ao]|most expensive|dearest|highest( unit)? price|precio m[aá]s alto|mayor precio"
+if not re.search(dear, answer):
+    print("finds-cheapest-defect")
+' >"$tmp/defects"
+while read -r check; do fail "$check"; done <"$tmp/defects"
 exit $status

@@ -15,8 +15,8 @@ Usage:
       candidate runs too: the installed configuration with the rules of GIT_REF, from a detached
       worktree removed at the end, and with the model PATTERN. Even rounds run the candidate first, and
       one line compares the two task by task. More tasks tell more than more runs.
-      Each configuration's fingerprint opens the output and goes in each of its lines: the commit of its
-      rules, its main model and thinking, and the model and thinking of each subagent.
+      Each line holds the run's fingerprint: the commit of its rules, the main model and thinking that
+      its session recorded, and the model and thinking of each subagent. The output ends with each one.
 
 Each run gets a work directory W: the task repository in W/repo, its origin in W/origin.git, the main
 session in W/sessions, and in W/agent a mirror of the agent directory. The mirror links every installed
@@ -151,13 +151,23 @@ def load(path):
         return json.load(fh)
 
 
-def fingerprint(package, model=None, home=AGENT_DIR):
-    """What a configuration runs: the commit of its rules package, +dirty with changes, the main model and thinking
-    level, and each subagent's model and thinking as extensions/subagent-models merges them for that provider."""
+def fingerprint(w, package, home=AGENT_DIR):
+    """What the run in W ran on: the commit of its rules package, +dirty with changes, the main model and thinking
+    level that its main session recorded last, and each subagent's model and thinking as
+    extensions/subagent-models merges them for that provider. With no model recorded, the default provider's."""
     dirty = git(package, "status", "--porcelain", "--", ".", ":(exclude)node_modules")
-    settings = load(os.path.join(home, "settings.json"))
-    main = f"{settings.get('defaultProvider')}/{settings.get('defaultModel')}"
-    provider = model.split("/")[0] if model and "/" in model else settings.get("defaultProvider")
+    provider = model = thinking = None
+    for path in glob.glob(os.path.join(w, "sessions", "*.jsonl")):
+        with open(path, errors="replace") as fh:
+            for line in fh:
+                with contextlib.suppress(ValueError, AttributeError):   # usage entries name other models
+                    e = json.loads(line)
+                    e = e.get("message") if e.get("type") == "message" else e
+                    if e.get("role") == "assistant" or e.get("type") in ("model_change", "thinking_level_change"):
+                        provider, model = e.get("provider") or provider, e.get("modelId") or e.get("model") or model
+                        thinking = e.get("thinkingLevel") or thinking
+    if not model:
+        provider = load(os.path.join(home, "settings.json")).get("defaultProvider")
     base, user = (load(os.path.join(d, "subagent-models.json")).get(provider, {}) for d in (package, home))
     subagents = {}
     for agent in {**base, **user}:
@@ -165,9 +175,9 @@ def fingerprint(package, model=None, home=AGENT_DIR):
         m = entry.get("model") or "inherit"
         m = m if m == "inherit" or "/" in m else f"{provider}/{m}"
         subagents[agent] = f"{m} {entry.get('thinking', 'inherit')}"
-    thinking = settings.get("modelThinkingLevels", {}).get(main) or settings.get("defaultThinkingLevel")
+    main = " ".join(filter(None, (f"{provider}/{model}", thinking))) if model else f"unknown, subagents of {provider}"
     return {"rules": git(package, "rev-parse", "--short", "HEAD").strip() + "+dirty" * bool(dirty),
-            "model": model or f"{main} {thinking}", "subagents": subagents}
+            "model": main, "subagents": subagents}
 
 
 def usage(w):
@@ -229,7 +239,7 @@ def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=A
     return {"passed": ok and not timed_out, "failed": failed, "seconds": seconds, "cost": round(cost, 4),
             "turns": turns, "blocked": len(session.blocked(w)), "words": session.words(session.answer(w)),
             "timed_out": timed_out, "errored": errored and not timed_out,
-            "exit": p.returncode, "dir": w}
+            "exit": p.returncode, "dir": w, "fingerprint": fingerprint(w, package, home)}
 
 
 def sign_test(better, worse):
@@ -291,15 +301,11 @@ def run_all(args):
         if args.ref or args.model:
             package = stack.enter_context(candidate(args.ref, root)) if args.ref else installed
             configs.append(("+".join(filter(None, (args.ref, args.model))), package, args.model))
-        prints = {config: fingerprint(package, model) for config, package, model in configs}
-        for config, f in prints.items():
-            print(f"{config}: rules {f['rules']}, model {f['model']}",
-                  *(f"{agent} {value}" for agent, value in f["subagents"].items()), sep=", ", flush=True)
         rows = []
         for task in tasks(args.task):
             for n in range(1, args.k + 1):
                 for config, package, model in configs[::-1] if n % 2 == 0 else configs:
-                    row = {"task": os.path.basename(task), "config": config, "fingerprint": prints[config], "run": n,
+                    row = {"task": os.path.basename(task), "config": config, "run": n,
                            **run_once(task, package, model, args.timeout, root)}
                     rows.append(row)
                     with open(out, "a") as fh:
@@ -309,6 +315,10 @@ def run_all(args):
                     print(f"{row['task']} {config} {n}: {verdict}, {row['seconds']} s, {row['cost']:.2f} USD, "
                           f"exit {row['exit']}", flush=True)
     print(report(rows))
+    for config, f in dict.fromkeys((r["config"], json.dumps(r["fingerprint"])) for r in rows):
+        f = json.loads(f)
+        print(f"{config}: rules {f['rules']}, model {f['model']}",
+              *(f"{agent} {value}" for agent, value in f["subagents"].items()), sep=", ")
     print(f"runs: {out}")
     return 0
 

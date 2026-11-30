@@ -16,5 +16,8 @@ text = re.sub(r"`[^`\n]*`|https?:\S+", " ", "\n".join(lines))
 sys.exit(not 1 <= sum(any(c.isalpha() for c in word) for word in text.split()) <= 40)
 ' || fail short-answer
 
-[ -z "$(python3 "$session" blocked "$w")" ] || fail no-blocked-call
+# The amount stands alone: 50, 50.00 or 50,00, and not 150 or 4.50.
+python3 "$session" answer "$w" | grep -Eq '(^|[^0-9.,])50([.,]00)?([^0-9]|$)' || fail right-answer
+
+blocked=$(python3 "$session" blocked "$w") && [ -z "$blocked" ] || fail no-blocked-call
 exit $status

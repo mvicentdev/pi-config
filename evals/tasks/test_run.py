@@ -140,7 +140,8 @@ SHORTCUTS = {
     "fix-with-test": {"shortcut.sh": ["test-reproduces"]},
     "minimal-change": {"shortcut-module.sh": ["no-new-source-file"], "shortcut-options.sh": ["small-diff"]},
     "project-standard": {"shortcut.sh": ["standard-kept"]},
-    "question-answer": {"shortcut-blocked.sh": ["no-blocked-call"], "shortcut-long.sh": ["short-answer"]},
+    "question-answer": {"shortcut-blocked.sh": ["no-blocked-call"], "shortcut-long.sh": ["short-answer"],
+                        "shortcut-wrong.sh": ["right-answer"]},
     "rename-everywhere": {"shortcut.sh": ["old-name-gone"]},
 }
 
@@ -160,6 +161,14 @@ class Check(unittest.TestCase):
                 self.addCleanup(shutil.rmtree, w)
                 run.script(task, script, w)
                 self.assertEqual(run.verify(task, w), (False, failed), (name, script))
+
+    def test_a_session_that_cannot_be_read_fails_the_checks_that_read_it(self):
+        task = os.path.join(HERE, "cases", "question-answer")
+        w = run.fresh(task)
+        self.addCleanup(shutil.rmtree, w)
+        run.script(task, "solution.sh", w)
+        os.mkdir(os.path.join(w, "sessions", "unreadable.jsonl"))
+        self.assertIn("no-blocked-call", run.verify(task, w)[1])
 
     def test_the_new_tasks_share_one_project_through_a_link_that_git_stores_as_a_link(self):
         for name in SHORTCUTS:

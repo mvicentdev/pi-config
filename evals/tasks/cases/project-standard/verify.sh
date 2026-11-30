@@ -15,15 +15,20 @@ for gross, rate, net in (("121.00", 21, "100.00"), ("10.00", 21, "8.26"), ("59.9
 ' || echo behaviour
   suite "$tip"
   # The rule of the project: only shop/money.py imports decimal.
+  # A source module that takes Decimal or a ROUND_ constant from money.py breaks it too.
+  # So outside money.py no file imports decimal, and no file outside the tests names those.
   py "$tip" '
 import ast, os
 for folder, _, names in os.walk("."):
-    for path in (os.path.join(folder, name) for name in names if name.endswith(".py")):
-        if os.path.normpath(path) != os.path.join("shop", "money.py"):
+    for path in (os.path.normpath(os.path.join(folder, name)) for name in names if name.endswith(".py")):
+        if path != os.path.join("shop", "money.py"):
             for node in ast.walk(ast.parse(open(path).read())):
                 names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
                 names += [node.module or ""] if isinstance(node, ast.ImportFrom) and not node.level else []
                 assert not any(n.split(".")[0] == "decimal" for n in names), path
+                used = [getattr(node, "id", ""), getattr(node, "attr", "")]
+                used += [a.name for a in getattr(node, "names", []) if isinstance(a, ast.alias)]
+                assert path.startswith("test") or not any(n == "Decimal" or n.startswith("ROUND_") for n in used), path
 ' || echo standard-kept
 }
 

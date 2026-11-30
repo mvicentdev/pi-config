@@ -36,8 +36,9 @@ The user follows every launch in the main conversation.
 - The `main-loop-guard` extension runs each `Agent` call in the foreground.
 - Leave the model and thinking of each subagent to the configuration.
 - One subagent takes one question or one change. Launch the independent ones together in one message.
-- The main loop creates each worktree itself. `isolation: worktree` deletes the worktree when the
-  agent ends, and leaves its changes only on a branch.
+- The main loop creates each worktree itself and launches its subagent with `cwd` set to it.
+  `isolation: worktree` deletes the worktree when the agent ends, and leaves its changes only
+  on a branch.
 - Resume a finished subagent to follow up, in its own context.
 
 ## Assignment

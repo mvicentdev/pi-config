@@ -31,11 +31,12 @@ orders.order_total(lines, code="WELCOME10")
 | `orders` | `order_total(lines, code)` | What the customer pays. |
 | `orders` | `place_order(lines, code)` | The order as a dictionary. |
 | `report` | `summary(lines, code)` | The lines of text of an order summary. |
+| `catalog` | `product_slug(name)` | The name of a product as it shows in a web address. |
 
 ## Rules of the prices
 
 - Coupons: `WELCOME10` takes 10 % off and `VIP20` takes 20 % off. A code is not case-sensitive.
-- Volume: 5 % off from 10 units and 15 % off from 50 units.
+- Volume: 5 % off from 10 units and 15 % off from 40 units.
 - Both discounts apply to the value of the cart, as `cart_total` gives it.
 - Shipping costs 4.95 EUR. It is free when the price after discounts reaches 50 EUR.
 

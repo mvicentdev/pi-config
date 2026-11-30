@@ -55,6 +55,6 @@ An agent can follow every rule and leave the work undone. The tasks in `evals/ta
 - Before a change to the rules, the extensions or the model, run `run.py run` with `--ref <commit>`,
   `--model <pattern>` or both. That candidate runs beside the installed one, which keeps its default model.
 - Both share the user's `subagent-models.json`. So `run` does not compare a change of a subagent's model.
-- A task passes for a configuration only when all its runs pass. One round that differs is not evidence.
-  Rerun that task with `-k 10`. Only a move from no pass to every pass, or back, settles a decision.
+- `run` compares the two task by task. A difference on few tasks is not evidence: the sign test line
+  says how likely the split is by chance. An errored run does not count. More tasks tell more than more runs.
 - Each new real failure of an agent becomes a task folder.

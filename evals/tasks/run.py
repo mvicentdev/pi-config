@@ -7,8 +7,9 @@ Usage:
       nothing done and after shortcut.sh. Exits 0 only when every task behaves so.
   run.py run [--ref GIT_REF] [--model PATTERN] [-k N] [--timeout SECONDS] [TASK ...]
       Runs pi k times on each task per configuration and verifies each run. Appends one JSON line
-      per run to runs.jsonl in a new temp directory, and ends with a table of passes out of k and
-      mean cost. A task passes for a configuration only when all its k runs pass.
+      per run to runs.jsonl in a new directory under ~/.cache/pi-task-evals, or $PI_TASK_EVALS_DIR,
+      and ends with a table of passes out of k and mean cost.
+      A task passes for a configuration only when all its k runs pass.
       The installed configuration always runs, with its own default model. With --ref or --model a
       candidate runs too: the installed configuration with the rules of GIT_REF, from a detached
       worktree removed at the end, and with the model PATTERN. Even rounds run the candidate first.
@@ -36,6 +37,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 CASES = os.path.join(HERE, "cases")
 AGENT_DIR = os.environ.get("PI_CODING_AGENT_DIR") or os.path.expanduser("~/.pi/agent")
+# Outside every temp directory: the main-loop guard lets the main loop read freely there.
+RUNS = os.environ.get("PI_TASK_EVALS_DIR") or os.path.expanduser("~/.cache/pi-task-evals")
 PACKAGE = "git/github.com/mvicentdev/pi-config"   # where settings.json's rules package resolves
 VERIFY_TIMEOUT = 300
 RUN_TIMEOUT = 900
@@ -210,8 +213,10 @@ def candidate(ref, parent, home=AGENT_DIR):
 
 
 def run_all(args):
-    root = tempfile.mkdtemp(prefix="pi-task-evals-")
-    out = os.path.join(root, "runs.jsonl")
+    os.makedirs(RUNS, exist_ok=True)
+    out = os.path.join(tempfile.mkdtemp(prefix="run-", dir=RUNS), "runs.jsonl")
+    root = os.path.dirname(out)
+    print(f"runs: {out}", flush=True)
     installed = os.path.join(AGENT_DIR, PACKAGE)
     with contextlib.ExitStack() as stack:
         configs = [("installed", installed, None)]

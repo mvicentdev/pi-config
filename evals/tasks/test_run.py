@@ -313,13 +313,25 @@ class RunOnce(unittest.TestCase):
 
     def cli(self, *args):
         """Runs run.py run with args. Returns its stdout and its rows."""
-        env = dict(os.environ, PI_CODING_AGENT_DIR=self.home, TMPDIR=self.root)
+        runs = os.path.join(self.root, "runs")
+        env = dict(os.environ, PI_CODING_AGENT_DIR=self.home, PI_TASK_EVALS_DIR=runs)
         p = subprocess.run([sys.executable, RUN, "run", *args], capture_output=True, text=True, env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
-        out = p.stdout.split("runs: ")[1].strip()
-        self.assertTrue(os.path.realpath(out).startswith(os.path.realpath(self.root) + os.sep))
+        first, *_, last = p.stdout.splitlines()
+        self.assertEqual(first, last)
+        out = last.removeprefix("runs: ")
+        self.assertEqual(os.path.dirname(os.path.dirname(out)), runs)
         with open(out) as fh:
             return p.stdout, [json.loads(line) for line in fh]
+
+    def test_the_runs_live_outside_every_temp_directory_where_the_guard_relaxes(self):
+        env = {k: v for k, v in os.environ.items() if k != "PI_TASK_EVALS_DIR"}
+        p = subprocess.run([sys.executable, "-c", "import run; print(run.RUNS)"], cwd=HERE, env=env,
+                           capture_output=True, text=True, check=True)
+        root = os.path.realpath(p.stdout.strip())
+        for temp in (tempfile.gettempdir(), "/tmp", "/private/tmp"):
+            self.assertFalse(root.startswith(os.path.realpath(temp) + os.sep), temp)
+            self.assertFalse(root.startswith(temp + os.sep), temp)
 
     def test_the_candidate_applies_ref_and_model_and_the_order_alternates(self):
         stdout, rows = self.cli("--ref", "HEAD", "--model", "m", "-k", "2")

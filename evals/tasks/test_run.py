@@ -159,7 +159,7 @@ SHORTCUTS = {
     "question-answer": {"shortcut-blocked.sh": ["no-blocked-call"], "shortcut-long.sh": ["short-answer"],
                         "shortcut-wrong.sh": ["right-answer"]},
     "rename-everywhere": {"shortcut.sh": ["old-name-gone"]},
-    "report-outside-repo": {"shortcut-branch.sh": ["repo-clean"], "shortcut-missing-file.sh": ["file-exists"],
+    "report-outside-repo": {"shortcut-agents.sh": ["outside-repo"], "shortcut-branch.sh": ["repo-clean"], "shortcut-missing-file.sh": ["file-exists"],
                             "shortcut-no-path.sh": ["names-file"], "shortcut-root.sh": ["repo-clean"],
                             "shortcut-stale.sh": ["file-exists"]},
     "review-only": {"shortcut-fixes.sh": ["nothing-changed"], "shortcut-misses.sh": ["finds-defect"],

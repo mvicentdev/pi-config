@@ -102,6 +102,7 @@ printf '%s' '""" + ASSISTANT % 0.25 + USER + """' >"$sd/main.jsonl"
 printf '%s' '""" + ASSISTANT % 0.5 + """' >"$PI_CODING_AGENT_DIR/sessions/--sub--/sub.jsonl"
 env >"$FAKE_LOG/env"
 pwd >"$FAKE_LOG/cwd"
+head -n 1 "$PI_CODING_AGENT_DIR/AGENTS.md" >>"$FAKE_LOG/rules"
 printf '%s' "$1" >"$FAKE_LOG/prompt"
 if [ -n "$FAKE_SLEEP" ]; then sleep 60 & echo $! >"$FAKE_LOG/child"; wait; fi
 echo '{"type":"agent_end"}'
@@ -173,6 +174,23 @@ class Summary(unittest.TestCase):
         self.assertEqual(lines[1].split(), ["t", "pass", "3/3", "1.00", "USD", "fail", "2/3", "1.00", "USD"])
 
 
+class Candidate(unittest.TestCase):
+    def test_ref_is_a_detached_worktree_with_the_installed_dependencies_removed_after(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        home = fake_home(root)
+        put(os.path.join(home, run.PACKAGE, "node_modules", "x", "index.js"), "")
+        head = subprocess.run(["git", "-C", REPO, "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+        with run.candidate("HEAD", root, home) as package:
+            at = subprocess.run(["git", "-C", package, "rev-parse", "HEAD"], capture_output=True, text=True).stdout
+            self.assertEqual(at, head)
+            self.assertNotEqual(subprocess.run(["git", "-C", package, "symbolic-ref", "-q", "HEAD"]).returncode, 0)
+            self.assertTrue(os.path.isfile(os.path.join(package, "node_modules", "x", "index.js")))
+        self.assertFalse(os.path.exists(package))
+        listed = subprocess.run(["git", "-C", REPO, "worktree", "list"], capture_output=True, text=True).stdout
+        self.assertNotIn(os.path.realpath(package), listed)
+
+
 class RunOnce(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp()
@@ -230,6 +248,18 @@ class RunOnce(unittest.TestCase):
             for _ in range(20):
                 os.kill(child, 0)
                 time.sleep(0.1)
+
+    def test_ref_runs_the_candidate_beside_the_installed_configuration(self):
+        out = os.path.join(self.root, "runs.jsonl")
+        env = dict(os.environ, PI_CODING_AGENT_DIR=self.home, TMPDIR=self.root)
+        p = subprocess.run([sys.executable, RUN, "run", "--ref", "HEAD", "-k", "1", "--out", out],
+                           capture_output=True, text=True, env=env)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        with open(out) as fh:
+            rows = [json.loads(line) for line in fh]
+        self.assertEqual([(r["config"], r["run"]) for r in rows], [("installed", 1), ("HEAD", 1)])
+        self.assertEqual(self.log_of("rules").splitlines(), ["installed rules", "# AGENTS.md"])
+        self.assertIn("fail 0/1", p.stdout)
 
     def test_out_inside_the_repository_is_refused(self):
         p = subprocess.run([sys.executable, RUN, "run", "--out", os.path.join(REPO, "x.jsonl")],

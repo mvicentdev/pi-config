@@ -5,10 +5,12 @@ Usage:
   run.py check [TASK ...]
       Proves each task's verifier with no model: it passes after solution.sh, and it fails with
       nothing done and after shortcut.sh. Exits 0 only when every task behaves so.
-  run.py run [-k N] [--model PATTERN] [--timeout SECONDS] [--out FILE] [TASK ...]
+  run.py run [--ref GIT_REF] [-k N] [--model PATTERN] [--timeout SECONDS] [--out FILE] [TASK ...]
       Runs pi k times on each task and verifies each run. Appends one JSON line per run to FILE,
       outside this repository, and ends with a table of passes out of k and mean cost.
       A task passes for a configuration only when all its k runs pass.
+      It runs the installed configuration, and with --ref also the candidate at GIT_REF of this
+      repository, from a detached worktree removed at the end.
 
 Each run gets a work directory W: the task repository in W/repo, the main session in W/sessions,
 and in W/agent a mirror of the agent directory. The mirror links every installed entry except
@@ -18,6 +20,7 @@ A task is a folder under cases/: task.md holds the user's message, repo/ the sta
 verify.sh <repo> prints each failed check, solution.sh <repo> and shortcut.sh <repo> act on a copy.
 """
 import argparse
+import contextlib
 import glob
 import json
 import os
@@ -192,6 +195,20 @@ def table(rows):
     return "\n".join("  ".join(x.ljust(n) for x, n in zip(line, widths)).rstrip() for line in lines)
 
 
+@contextlib.contextmanager
+def candidate(ref, parent, home=AGENT_DIR):
+    """A detached worktree of ref under parent, with the installed node_modules, removed on exit."""
+    path = os.path.join(parent, "candidate")
+    subprocess.run(["git", "-C", REPO, "worktree", "add", "-q", "--detach", path, ref], check=True)
+    try:
+        modules = os.path.join(home, PACKAGE, "node_modules")
+        if os.path.isdir(modules) and not os.path.exists(os.path.join(path, "node_modules")):
+            os.symlink(modules, os.path.join(path, "node_modules"))
+        yield path
+    finally:
+        subprocess.run(["git", "-C", REPO, "worktree", "remove", "--force", path], check=True)
+
+
 def run_all(args):
     out = os.path.abspath(args.out) if args.out else None
     if out and os.path.realpath(out).startswith(os.path.realpath(REPO) + os.sep):
@@ -199,7 +216,17 @@ def run_all(args):
         return 2
     root = tempfile.mkdtemp(prefix="pi-task-evals-")
     out = out or os.path.join(root, "runs.jsonl")
-    configs = [("installed", os.path.join(AGENT_DIR, PACKAGE))]
+    with contextlib.ExitStack() as stack:
+        configs = [("installed", os.path.join(AGENT_DIR, PACKAGE))]
+        if args.ref:
+            configs.append((args.ref, stack.enter_context(candidate(args.ref, root))))
+        rows = run_rounds(args, configs, root, out)
+    print(table(rows))
+    print(f"runs: {out}")
+    return 0
+
+
+def run_rounds(args, configs, root, out):
     rows = []
     for task in tasks(args.task):
         for n in range(1, args.k + 1):
@@ -211,9 +238,7 @@ def run_all(args):
                     fh.write(json.dumps(row) + "\n")
                 verdict = "pass" if row["passed"] else "fail " + " ".join(row["failed"] + ["timeout"] * row["timed_out"])
                 print(f"{row['task']} {config} {n}: {verdict}, {row['seconds']} s, {row['cost']:.2f} USD", flush=True)
-    print(table(rows))
-    print(f"runs: {out}")
-    return 0
+    return rows
 
 
 def main(argv):
@@ -221,6 +246,7 @@ def main(argv):
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check").add_argument("task", nargs="*")
     r = sub.add_parser("run")
+    r.add_argument("--ref")
     r.add_argument("-k", type=int, default=3)
     r.add_argument("--model")
     r.add_argument("--timeout", type=int, default=RUN_TIMEOUT)

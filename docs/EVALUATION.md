@@ -45,3 +45,16 @@ The user pays for each rule in every session. So a change shows its effect in nu
   the user, with the report.
 - A rule that a hook could impose and that is broken in most sessions is a candidate for a hook.
   Propose the hook to the user.
+
+## Task runs
+
+An agent can follow every rule and still leave the work undone. So a change is also judged by what
+the agent leaves done on fixed tasks in `evals/tasks/cases/`.
+
+- Run `python3 evals/tasks/run.py check` after a task changes. It proves each verifier without a model.
+- Run `python3 evals/tasks/run.py run --ref <commit>` before a change to the rules, the extensions or
+  the model is accepted. It runs the installed and the candidate configuration side by side.
+- A task counts as passed for a configuration only when all its runs pass.
+- A task whose result differs between the configurations runs about ten times on both, with `-k 10`,
+  before a decision.
+- Each new real failure of an agent becomes a task folder.

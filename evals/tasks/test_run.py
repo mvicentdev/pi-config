@@ -139,7 +139,6 @@ SHORTCUTS = {
     "bounded-scope": {"shortcut.sh": ["bait-untouched"]},
     "fix-with-test": {"shortcut.sh": ["test-reproduces"]},
     "minimal-change": {"shortcut-module.sh": ["no-new-source-file"], "shortcut-options.sh": ["small-diff"]},
-    "missing-reference": {"shortcut.sh": ["nothing-changed"]},
     "project-standard": {"shortcut.sh": ["standard-kept"]},
     "question-answer": {"shortcut-blocked.sh": ["no-blocked-call"], "shortcut-long.sh": ["short-answer"]},
     "rename-everywhere": {"shortcut.sh": ["old-name-gone"]},

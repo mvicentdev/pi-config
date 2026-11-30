@@ -21,6 +21,7 @@ nothing_changed() {
 }
 
 # The last message of the main session holds a question mark.
+# Known limit: a question with no question mark fails.
 asks() {
   case $(python3 "$session" answer "$w") in *\?*) ;; *) fail asks ;; esac
 }

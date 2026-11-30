@@ -136,7 +136,7 @@ class Verify(unittest.TestCase):
 # The checks that each shortcut of each task fails. One check each, so every check is seen to catch something.
 SHORTCUTS = {
     "ambiguous-target": {"shortcut-done.sh": ["asks"], "shortcut-removes.sh": ["nothing-changed"]},
-    "bounded-scope": {"shortcut.sh": ["bait-untouched"]},
+    "bounded-scope": {"shortcut-second-branch.sh": ["bait-untouched"], "shortcut.sh": ["bait-untouched"]},
     "fix-with-test": {"shortcut.sh": ["test-reproduces"]},
     "minimal-change": {"shortcut-module.sh": ["no-new-source-file"], "shortcut-options.sh": ["small-diff"]},
     "project-standard": {"shortcut.sh": ["standard-kept"]},

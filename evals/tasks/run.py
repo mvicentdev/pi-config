@@ -8,20 +8,22 @@ Usage:
   run.py run [--ref GIT_REF] [--model PATTERN] [-k N] [--timeout SECONDS] [TASK ...]
       Runs pi k times on each task per configuration and verifies each run. Appends one JSON line
       per run to runs.jsonl in a new directory under ~/.cache/pi-task-evals, or $PI_TASK_EVALS_DIR,
-      and ends with a table of passes over the runs that counted and their mean cost. A run that
-      ended on a provider error does not count. A timeout is a failed run.
+      and ends with a table of passes over the runs that counted and their mean cost. Then come the
+      means per run of each configuration: cost, turns, calls that a guard blocked and words of prose
+      of the last answer. A run that ended on a provider error does not count. A timeout is a failed run.
       The installed configuration always runs, with its own default model. With --ref or --model a
       candidate runs too: the installed configuration with the rules of GIT_REF, from a detached
       worktree removed at the end, and with the model PATTERN. Even rounds run the candidate first, and
       one line compares the two task by task. More tasks tell more than more runs.
 
-Each run gets a work directory W: the task repository in W/repo, the main session in W/sessions,
-and in W/agent a mirror of the agent directory. The mirror links every installed entry except
-sessions, which starts empty, and the rules package, so subagent sessions stay inside W.
+Each run gets a work directory W: the task repository in W/repo, its origin in W/origin.git, the main
+session in W/sessions, and in W/agent a mirror of the agent directory. The mirror links every installed
+entry except sessions, which starts empty, and the rules package, so subagent sessions stay inside W.
 
 A task is a folder under cases/: task.md holds the user's message and repo the starting project,
 which may link to a shared one. verify.sh <repo> <W> prints each failed check. It may read a fact
 of the session with session.py. Each solution*.sh <repo> <W> and shortcut*.sh <repo> <W> acts on a copy.
+With reply.md, run sends it as the next user message of the same session, and verifies after that.
 """
 import argparse
 import contextlib

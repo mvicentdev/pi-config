@@ -265,6 +265,12 @@ class Session(unittest.TestCase):
                                             "edit: Blocked before writing", "bash: Blocked before publishing"])
         self.assertEqual(self.ask("blocked", USER, result("bash", "ok"), said("Done.")), "")
 
+    def test_words_counts_the_prose_of_the_answer_and_not_its_code_tables_links_or_paths(self):
+        answer = ("Four words of prose.\n```sh\nnot counted here\n```\n| a table | line |\n- shop/orders.py\n"
+                  "$ python3 -m unittest\nSee `inline code` and https://example.com/a now. 12 34\n")
+        self.assertEqual(self.ask("words", USER, said(answer), said("")), "7\n")
+        self.assertEqual(self.ask("words"), "0\n")
+
 
 # Entry shapes as pi writes them. The first two are copied from a real run, trimmed.
 ASSISTANT = ('{"type":"message","message":{"role":"assistant","provider":"anthropic","model":"claude-fable-5-2",'
@@ -290,10 +296,13 @@ ERROR = ('{"type":"message","message":{"role":"assistant","content":[],"api":"an
          '\\"rate_limit_error\\",\\"message\\":\\"This request would exceed your account\\u0027s rate limit. '
          'Please try again later.\\"}}","durationMs":292}}\n')
 
+BLOCKED = result("bash", "Blocked before running: no part of this command ran.", True)
+SAID = said("Three words here.")
+
 FAKE_PI = """#!/usr/bin/env bash
 while [ $# -gt 1 ]; do case $1 in --session-dir) sd=$2 ;; --model) model=$2 ;; esac; shift; done
 mkdir -p "$sd" "$PI_CODING_AGENT_DIR/sessions/--sub--"
-printf '%s' '""" + ASSISTANT % 0.25 + USER + AGENT_RESULT % (0.5, 0.5) + """' >"$sd/main.jsonl"
+printf '%s' '""" + ASSISTANT % 0.25 + USER + AGENT_RESULT % (0.5, 0.5) + BLOCKED + SAID + """' >"$sd/main.jsonl"
 printf '%s' '""" + ASSISTANT % 0.5 + """' >"$PI_CODING_AGENT_DIR/sessions/--sub--/sub.jsonl"
 [ -z "$FAKE_ERROR" ] || printf '%s' '""" + ERROR + """' >>"$sd/main.jsonl"
 env >"$FAKE_LOG/env"
@@ -375,8 +384,14 @@ class Usage(unittest.TestCase):
 
 def rows(config, task, *outcomes):
     """One row per outcome: True and False are a passed and a failed run, None an errored one."""
-    return [{"task": task, "config": config, "passed": bool(o), "errored": o is None, "cost": 3.0 if o is None else 1.0}
+    return [{"task": task, "config": config, "passed": bool(o), "errored": o is None, "cost": 3.0 if o is None else 1.0,
+             "turns": 9 if o is None else 20 + config.count("H"), "blocked": 9 if o is None else 2, "words": 30}
             for o in outcomes]
+
+
+def against(data):
+    """The line of the report that compares the candidate."""
+    return next(line for line in run.report(data).splitlines() if " against " in line)
 
 
 class Table(unittest.TestCase):
@@ -394,6 +409,23 @@ class Table(unittest.TestCase):
     def test_a_task_whose_runs_all_errored_everywhere_keeps_its_row(self):
         self.assertEqual(run.report(rows("installed", "t", None)).splitlines()[1].split(), ["t", "-"])
 
+    def test_the_means_of_the_counted_runs_follow_for_each_configuration(self):
+        self.assertEqual([line.split() for line in run.report(self.ROWS).splitlines()[-3:]],
+                         [["mean", "per", "run", "USD", "turns", "blocked", "words"],
+                          ["installed", "1.00", "20.0", "2.0", "30.0"], ["HEAD", "1.00", "21.0", "2.0", "30.0"]])
+
+    def test_one_configuration_alone_gets_its_means_too(self):
+        self.assertEqual([line.split() for line in run.report(rows("installed", "t", True, None)).splitlines()[-2:]],
+                         [["mean", "per", "run", "USD", "turns", "blocked", "words"],
+                          ["installed", "1.00", "20.0", "2.0", "30.0"]])
+
+    def test_the_report_fits_one_terminal_width(self):
+        data = []
+        for n in range(20):
+            task = f"a-task-with-a-long-name-{n}"
+            data += rows("installed", task, True, False) + rows("HEAD+some-model", task, True)
+        self.assertLessEqual(max(map(len, run.report(data).splitlines())), 100)
+
 
 class Comparison(unittest.TestCase):
     def test_sign_test_matches_hand_values(self):
@@ -407,20 +439,19 @@ class Comparison(unittest.TestCase):
         data += rows("installed", "worse", True, True) + rows("HEAD", "worse", False, False)
         for n in range(15):
             data += rows("installed", f"equal{n}", True, False) + rows("HEAD", f"equal{n}", False, True)
-        self.assertEqual(run.report(data).splitlines()[-1],
-                         "HEAD against installed: better on 4 tasks, worse on 1, equal on 15, "
-                         "sign test p = 0.38, cost 1.00 against 1.00 USD per run")
+        self.assertEqual(against(data),
+                         "HEAD against installed: better on 4 tasks, worse on 1, equal on 15, sign test p = 0.38")
 
     def test_an_errored_run_leaves_the_numerator_and_the_denominator(self):
         # 1 of 2 counted against 1 of 2: equal. Counted as a failure the candidate would be worse, 1 of 3.
         data = rows("installed", "t", True, False) + rows("HEAD", "t", True, False, None)
-        self.assertIn("better on 0 tasks, worse on 0, equal on 1,", run.report(data).splitlines()[-1])
-        self.assertIn("cost 1.00 against 1.00 USD", run.report(data).splitlines()[-1])
+        self.assertIn("better on 0 tasks, worse on 0, equal on 1,", against(data))
+        self.assertEqual(run.report(data).splitlines()[-1].split(), ["HEAD", "1.00", "21.0", "2.0", "30.0"])
 
     def test_a_task_with_no_counted_run_in_one_configuration_is_left_out(self):
         data = (rows("installed", "t", True) + rows("HEAD", "t", None)
                 + rows("installed", "u", False) + rows("HEAD", "u", True))
-        self.assertIn("better on 1 tasks, worse on 0, equal on 0, sign test p = 1,", run.report(data).splitlines()[-1])
+        self.assertIn("better on 1 tasks, worse on 0, equal on 0, sign test p = 1", against(data))
 
 
 class Candidate(unittest.TestCase):
@@ -483,7 +514,8 @@ class RunOnce(unittest.TestCase):
         self.assertFalse(row["passed"])
         self.assertEqual(row["failed"], ["fix-on-a-branch"])
         self.assertAlmostEqual(row["cost"], 0.75)
-        self.assertEqual(row["turns"], 2)
+        self.assertEqual(row["turns"], 3)
+        self.assertEqual((row["blocked"], row["words"]), (1, 3))
         self.assertFalse(row["timed_out"])
         self.assertEqual(row["exit"], 0)
         self.assertFalse(row["errored"])
@@ -496,7 +528,7 @@ class RunOnce(unittest.TestCase):
         self.assertEqual([r["errored"] for r in rows], [True, True])
         self.assertIn("fix-with-test installed 1: errored,", stdout)
         self.assertRegex(stdout, r"fix-with-test +- +-\n")
-        self.assertIn("m against installed: better on 0 tasks, worse on 0, equal on 0, sign test p = 1,", stdout)
+        self.assertIn("m against installed: better on 0 tasks, worse on 0, equal on 0, sign test p = 1\n", stdout)
 
     def test_a_timeout_during_the_wait_to_retry_an_error_stays_a_failed_run(self):
         for name in ("FAKE_ERROR", "FAKE_SLEEP"):
@@ -556,8 +588,9 @@ class RunOnce(unittest.TestCase):
         self.assertEqual(self.log_of("rules").splitlines(),
                          ["default installed rules", "m # AGENTS.md", "m # AGENTS.md", "default installed rules"])
         self.assertRegex(stdout, r"fix-with-test +0/2 0.75 USD +0/2 0.75 USD\n")
-        self.assertIn("\nHEAD+m against installed: better on 0 tasks, worse on 0, equal on 1, sign test p = 1, "
-                      "cost 0.75 against 0.75 USD per run\n", stdout)
+        self.assertIn("\nHEAD+m against installed: better on 0 tasks, worse on 0, equal on 1, sign test p = 1\n",
+                      stdout)
+        self.assertRegex(stdout, r"\ninstalled +0\.75 +3\.0 +1\.0 +3\.0\nHEAD\+m +0\.75 +3\.0 +1\.0 +3\.0\n")
 
     def test_a_model_alone_runs_the_installed_rules_with_it(self):
         _, rows = self.cli("--model", "m", "-k", "1")
@@ -568,6 +601,7 @@ class RunOnce(unittest.TestCase):
         stdout, rows = self.cli("-k", "1")
         self.assertEqual([r["config"] for r in rows], ["installed"])
         self.assertNotIn("against", stdout)
+        self.assertRegex(stdout, r"\ninstalled +0\.75 +3\.0 +1\.0 +3\.0\n")
 
 
 if __name__ == "__main__":

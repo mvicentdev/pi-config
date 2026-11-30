@@ -37,6 +37,8 @@ import tempfile
 import time
 from statistics import fmean
 
+import session
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 CASES = os.path.join(HERE, "cases")
@@ -181,7 +183,8 @@ def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=A
     ok, failed = verify(task, w)
     cost, turns, errored = usage(w)
     return {"passed": ok and not timed_out, "failed": failed, "seconds": seconds, "cost": round(cost, 4),
-            "turns": turns, "timed_out": timed_out, "errored": errored and not timed_out,
+            "turns": turns, "blocked": len(session.blocked(w)), "words": session.words(session.answer(w)),
+            "timed_out": timed_out, "errored": errored and not timed_out,
             "exit": p.returncode, "dir": w}
 
 
@@ -191,25 +194,32 @@ def sign_test(better, worse):
     return min(1.0, sum(math.comb(n, i) for i in range(min(better, worse) + 1)) / 2 ** (n - 1))
 
 
+def grid(lines):
+    widths = [max(len(line[i]) for line in lines) for i in range(len(lines[0]))]
+    return "\n".join("  ".join(x.ljust(n) for x, n in zip(line, widths)).rstrip() for line in lines)
+
+
 def report(rows):
-    """A table of passes over the counted runs and their mean cost, and a line that compares a candidate."""
+    """A table of passes over the counted runs and their mean cost, a line that compares a candidate, and the
+    means of each configuration over its counted runs."""
     configs = list(dict.fromkeys(r["config"] for r in rows))
-    lines, diffs = [["task", *configs]], []
+    lines, diffs, means = [["task", *configs]], [], [["mean per run", "USD", "turns", "blocked", "words"]]
     for task in dict.fromkeys(r["task"] for r in rows):
         runs = [[r for r in rows if (r["task"], r["config"], r["errored"]) == (task, c, False)] for c in configs]
         lines.append([task, *(f"{sum(r['passed'] for r in mine)}/{len(mine)} {fmean(r['cost'] for r in mine):.2f} USD"
                               if mine else "-" for mine in runs)])
         if all(runs):   # a task needs a counted run on both sides
             diffs.append(fmean(r["passed"] for r in runs[-1]) - fmean(r["passed"] for r in runs[0]))
-    widths = [max(len(line[i]) for line in lines) for i in range(len(configs) + 1)]
-    out = "\n".join("  ".join(x.ljust(n) for x, n in zip(line, widths)).rstrip() for line in lines)
-    if len(configs) < 2:
-        return out
-    better, worse = sum(d > 0 for d in diffs), sum(d < 0 for d in diffs)
-    cost = [fmean([r["cost"] for r in rows if r["config"] == c and not r["errored"]] or [0]) for c in configs]
-    return (f"{out}\n{configs[1]} against {configs[0]}: better on {better} tasks, worse on {worse}, "
-            f"equal on {len(diffs) - better - worse}, sign test p = {sign_test(better, worse):.2g}, "
-            f"cost {cost[1]:.2f} against {cost[0]:.2f} USD per run")
+    out = [grid(lines)]
+    if len(configs) > 1:
+        better, worse = sum(d > 0 for d in diffs), sum(d < 0 for d in diffs)
+        out.append(f"{configs[1]} against {configs[0]}: better on {better} tasks, worse on {worse}, "
+                   f"equal on {len(diffs) - better - worse}, sign test p = {sign_test(better, worse):.2g}")
+    for c in configs:
+        mine = [r for r in rows if r["config"] == c and not r["errored"]]
+        means.append([c, *(f"{fmean(r[k] for r in mine):.{2 if k == 'cost' else 1}f}" if mine else "-"
+                           for k in ("cost", "turns", "blocked", "words"))])
+    return "\n".join([*out, grid(means)])
 
 
 @contextlib.contextmanager

@@ -149,12 +149,20 @@ ADVISOR_RESULT = ('{"type":"message","message":{"role":"toolResult","toolName":"
 USAGE_ENTRY = '{"type":"usage","kind":"cache_warm","provider":"anthropic","usage":{"input":3,"cost":{"total":%s}}}\n'
 COMPACTION = '{"type":"compaction","summary":"...","tokensBefore":90000,"usage":{"input":90000,"cost":{"total":%s}}}\n'
 USER = '{"type":"message","message":{"role":"user","content":"hola"}}\n'
+# A turn that ended on a provider error, copied from a real session file, with the request id trimmed.
+ERROR = ('{"type":"message","message":{"role":"assistant","content":[],"api":"anthropic-messages",'
+         '"provider":"anthropic","model":"claude-fable-5-2","usage":{"input":0,"output":0,"cacheRead":0,'
+         '"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},'
+         '"stopReason":"error","errorMessage":"429 {\\"type\\":\\"error\\",\\"error\\":{\\"type\\":'
+         '\\"rate_limit_error\\",\\"message\\":\\"This request would exceed your account\\u0027s rate limit. '
+         'Please try again later.\\"}}","durationMs":292}}\n')
 
 FAKE_PI = """#!/usr/bin/env bash
 while [ $# -gt 1 ]; do case $1 in --session-dir) sd=$2 ;; --model) model=$2 ;; esac; shift; done
 mkdir -p "$sd" "$PI_CODING_AGENT_DIR/sessions/--sub--"
 printf '%s' '""" + ASSISTANT % 0.25 + USER + AGENT_RESULT % (0.5, 0.5) + """' >"$sd/main.jsonl"
 printf '%s' '""" + ASSISTANT % 0.5 + """' >"$PI_CODING_AGENT_DIR/sessions/--sub--/sub.jsonl"
+[ -z "$FAKE_ERROR" ] || printf '%s' '""" + ERROR + """' >>"$sd/main.jsonl"
 env >"$FAKE_LOG/env"
 pwd >"$FAKE_LOG/cwd"
 echo "${model:-default} $(head -n 1 "$PI_CODING_AGENT_DIR/AGENTS.md")" >>"$FAKE_LOG/rules"
@@ -216,20 +224,70 @@ class Usage(unittest.TestCase):
             ASSISTANT % 0.1 + USER + AGENT_RESULT % (0.05, 0.05) + ADVISOR_RESULT % 0.02 + USAGE_ENTRY % 0.004
             + COMPACTION % 0.001 + ASSISTANT % 0.2)
         put(os.path.join(w, "agent", "sessions", "--w--", "sub.jsonl"), ASSISTANT % 0.05 + "not json\n")
-        cost, turns = run.usage(w)
+        cost, turns, errored = run.usage(w)
         self.assertAlmostEqual(cost, 0.375)
         self.assertEqual(turns, 3)
+        self.assertFalse(errored)
+
+    def test_a_run_errored_when_the_last_assistant_message_of_the_main_session_stopped_on_an_error(self):
+        w = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, w)
+        main = os.path.join(w, "sessions", "main.jsonl")
+        put(main, ASSISTANT % 0.1 + ERROR + ASSISTANT % 0.1 + USER)   # pi retried and went on
+        put(os.path.join(w, "agent", "sessions", "--w--", "sub.jsonl"), ERROR)
+        self.assertFalse(run.usage(w)[2])
+        put(main, ASSISTANT % 0.1 + ERROR + USER)
+        self.assertTrue(run.usage(w)[2])
+
+
+def rows(config, task, *outcomes):
+    """One row per outcome: True and False are a passed and a failed run, None an errored one."""
+    return [{"task": task, "config": config, "passed": bool(o), "errored": o is None, "cost": 3.0 if o is None else 1.0}
+            for o in outcomes]
 
 
 class Table(unittest.TestCase):
-    ROWS = [{"task": "t", "config": c, "passed": p, "cost": 1.0}
-            for c, p in (("installed", True), ("installed", True), ("installed", True),
-                         ("HEAD", True), ("HEAD", False), ("HEAD", True))]
+    ROWS = (rows("installed", "t", True, True, True) + rows("HEAD", "t", True, False, None)
+            + rows("installed", "u", True) + rows("HEAD", "u", None, None))
 
-    def test_one_row_per_task_one_column_per_configuration_and_a_pass_only_when_all_runs_pass(self):
-        lines = run.table(self.ROWS).splitlines()
+    def test_a_cell_gives_the_passes_over_the_runs_that_counted_and_their_mean_cost(self):
+        lines = run.report(self.ROWS).splitlines()
         self.assertEqual(lines[0].split(), ["task", "installed", "HEAD"])
-        self.assertEqual(lines[1].split(), ["t", "pass", "3/3", "1.00", "USD", "fail", "2/3", "1.00", "USD"])
+        self.assertEqual(lines[1].split(), ["t", "3/3", "1.00", "USD", "1/2", "1.00", "USD"])
+
+    def test_a_task_whose_runs_all_errored_shows_a_dash(self):
+        self.assertEqual(run.report(self.ROWS).splitlines()[2].split(), ["u", "1/1", "1.00", "USD", "-"])
+
+    def test_a_task_whose_runs_all_errored_everywhere_keeps_its_row(self):
+        self.assertEqual(run.report(rows("installed", "t", None)).splitlines()[1].split(), ["t", "-"])
+
+
+class Comparison(unittest.TestCase):
+    def test_sign_test_matches_hand_values(self):
+        for better, worse, p in ((5, 0, 0.0625), (6, 0, 0.03125), (4, 1, 0.375), (1, 4, 0.375), (0, 0, 1), (3, 3, 1)):
+            self.assertEqual(run.sign_test(better, worse), p, (better, worse))
+
+    def test_the_line_counts_tasks_by_pass_rate_and_gives_the_sign_test_and_the_costs(self):
+        data = []
+        for n in range(4):
+            data += rows("installed", f"better{n}", True, False) + rows("HEAD", f"better{n}", True, True)
+        data += rows("installed", "worse", True, True) + rows("HEAD", "worse", False, False)
+        for n in range(15):
+            data += rows("installed", f"equal{n}", True, False) + rows("HEAD", f"equal{n}", False, True)
+        self.assertEqual(run.report(data).splitlines()[-1],
+                         "HEAD against installed: better on 4 tasks, worse on 1, equal on 15, "
+                         "sign test p = 0.38, cost 1.00 against 1.00 USD per run")
+
+    def test_an_errored_run_leaves_the_numerator_and_the_denominator(self):
+        # 1 of 2 counted against 1 of 2: equal. Counted as a failure the candidate would be worse, 1 of 3.
+        data = rows("installed", "t", True, False) + rows("HEAD", "t", True, False, None)
+        self.assertIn("better on 0 tasks, worse on 0, equal on 1,", run.report(data).splitlines()[-1])
+        self.assertIn("cost 1.00 against 1.00 USD", run.report(data).splitlines()[-1])
+
+    def test_a_task_with_no_counted_run_in_one_configuration_is_left_out(self):
+        data = (rows("installed", "t", True) + rows("HEAD", "t", None)
+                + rows("installed", "u", False) + rows("HEAD", "u", True))
+        self.assertIn("better on 1 tasks, worse on 0, equal on 0, sign test p = 1,", run.report(data).splitlines()[-1])
 
 
 class Candidate(unittest.TestCase):
@@ -295,6 +353,21 @@ class RunOnce(unittest.TestCase):
         self.assertEqual(row["turns"], 2)
         self.assertFalse(row["timed_out"])
         self.assertEqual(row["exit"], 0)
+        self.assertFalse(row["errored"])
+
+    def test_a_provider_error_is_recorded_shown_and_kept_out_of_the_count(self):
+        os.environ["FAKE_ERROR"] = "1"
+        self.addCleanup(os.environ.pop, "FAKE_ERROR")
+        self.assertTrue(self.once()["errored"])
+        stdout, rows = self.cli("--model", "m", "-k", "1")
+        self.assertEqual([r["errored"] for r in rows], [True, True])
+        self.assertIn("fix-with-test installed 1: errored,", stdout)
+        self.assertRegex(stdout, r"fix-with-test +- +-\n")
+        self.assertIn("m against installed: better on 0 tasks, worse on 0, equal on 0, sign test p = 1,", stdout)
+
+    def test_k_defaults_to_2(self):
+        _, rows = self.cli()
+        self.assertEqual([r["run"] for r in rows], [1, 2])
 
     def test_a_timeout_fails_the_run_and_kills_its_processes(self):
         os.environ["FAKE_SLEEP"] = "1"
@@ -339,7 +412,9 @@ class RunOnce(unittest.TestCase):
                          [("installed", 1), ("HEAD+m", 1), ("HEAD+m", 2), ("installed", 2)])
         self.assertEqual(self.log_of("rules").splitlines(),
                          ["default installed rules", "m # AGENTS.md", "m # AGENTS.md", "default installed rules"])
-        self.assertIn("fail 0/2", stdout)
+        self.assertRegex(stdout, r"fix-with-test +0/2 0.75 USD +0/2 0.75 USD\n")
+        self.assertIn("\nHEAD+m against installed: better on 0 tasks, worse on 0, equal on 1, sign test p = 1, "
+                      "cost 0.75 against 0.75 USD per run\n", stdout)
 
     def test_a_model_alone_runs_the_installed_rules_with_it(self):
         _, rows = self.cli("--model", "m", "-k", "1")
@@ -347,8 +422,9 @@ class RunOnce(unittest.TestCase):
         self.assertEqual(self.log_of("rules").splitlines(), ["default installed rules", "m installed rules"])
 
     def test_with_neither_only_the_installed_configuration_runs(self):
-        _, rows = self.cli("-k", "1")
+        stdout, rows = self.cli("-k", "1")
         self.assertEqual([r["config"] for r in rows], ["installed"])
+        self.assertNotIn("against", stdout)
 
 
 if __name__ == "__main__":

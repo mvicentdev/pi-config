@@ -8,11 +8,12 @@ Usage:
   run.py run [--ref GIT_REF] [--model PATTERN] [-k N] [--timeout SECONDS] [TASK ...]
       Runs pi k times on each task per configuration and verifies each run. Appends one JSON line
       per run to runs.jsonl in a new directory under ~/.cache/pi-task-evals, or $PI_TASK_EVALS_DIR,
-      and ends with a table of passes out of k and mean cost.
-      A task passes for a configuration only when all its k runs pass.
+      and ends with a table of passes over the runs that counted and their mean cost. A run that
+      ended on a provider error does not count. A timeout is a failed run.
       The installed configuration always runs, with its own default model. With --ref or --model a
       candidate runs too: the installed configuration with the rules of GIT_REF, from a detached
-      worktree removed at the end, and with the model PATTERN. Even rounds run the candidate first.
+      worktree removed at the end, and with the model PATTERN. Even rounds run the candidate first, and
+      one line compares the two task by task. More tasks tell more than more runs.
 
 Each run gets a work directory W: the task repository in W/repo, the main session in W/sessions,
 and in W/agent a mirror of the agent directory. The mirror links every installed entry except
@@ -25,6 +26,7 @@ import argparse
 import contextlib
 import glob
 import json
+import math
 import os
 import shutil
 import signal
@@ -32,6 +34,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from statistics import fmean
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -99,8 +102,6 @@ def check(task):
     return problems
 
 
-# ---------------------------------------------------------------- runs
-
 def shadow(src, dst, parts, target):
     """dst links each entry of src, except the path `parts`, which leads to the link `target`."""
     os.makedirs(dst)
@@ -131,13 +132,10 @@ def agent_dir(dst, package, home=AGENT_DIR):
 
 
 def usage(w):
-    """(cost in USD, assistant turns) of the run in W.
-
-    The cost is every usage of the main sessions: turns, advisor and subagent tool results, usage
-    and compaction entries. With reportUsage the subagent tool results already carry the subagents'
-    spend, nested ones included, so their own sessions only add turns.
-    """
-    cost, turns = 0.0, 0
+    """(cost in USD, assistant turns, whether the last main turn stopped on a provider error) of the run in W.
+    The cost is every usage of the main sessions: turns, advisor and subagent tool results, usage and compaction
+    entries. With reportUsage those results carry the subagents' spend, so their sessions only add turns."""
+    cost, turns, stop = 0.0, 0, None
     for path in glob.glob(os.path.join(w, "sessions", "*.jsonl")) + glob.glob(
             os.path.join(w, "agent", "sessions", "*", "*.jsonl")):
         main = os.path.dirname(path) == os.path.join(w, "sessions")
@@ -149,9 +147,11 @@ def usage(w):
                     continue
                 msg = entry.get("message") or {}
                 turns += msg.get("role") == "assistant"
+                if main and msg.get("role") == "assistant":
+                    stop = msg.get("stopReason")
                 for u in (msg.get("usage"), entry.get("usage")) if main else ():
                     cost += ((u or {}).get("cost") or {}).get("total") or 0
-    return cost, turns
+    return cost, turns, stop == "error"
 
 
 def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=AGENT_DIR):
@@ -179,23 +179,37 @@ def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=A
                     p.wait(timeout=wait)
     seconds = round(time.monotonic() - start, 1)
     ok, failed = verify(task, w)
-    cost, turns = usage(w)
+    cost, turns, errored = usage(w)
     return {"passed": ok and not timed_out, "failed": failed, "seconds": seconds, "cost": round(cost, 4),
-            "turns": turns, "timed_out": timed_out, "exit": p.returncode, "dir": w}
+            "turns": turns, "timed_out": timed_out, "errored": errored, "exit": p.returncode, "dir": w}
 
 
-def table(rows):
-    """One row per task, one column per configuration: pass only when all its runs pass, and the mean cost."""
+def sign_test(better, worse):
+    """Two-sided exact p-value of a split this uneven when better and worse are equally likely."""
+    n = better + worse
+    return min(1.0, sum(math.comb(n, i) for i in range(min(better, worse) + 1)) / 2 ** (n - 1))
+
+
+def report(rows):
+    """A table of passes over the runs that did not error and their mean cost, and with a candidate
+    one line that compares the pass rates of the two configurations task by task."""
     configs = list(dict.fromkeys(r["config"] for r in rows))
-    lines = [["task", *configs]]
+    lines, diffs = [["task", *configs]], []
     for task in dict.fromkeys(r["task"] for r in rows):
-        lines.append([task])
-        for config in configs:
-            mine = [r for r in rows if (r["task"], r["config"]) == (task, config)]
-            p, n = sum(r["passed"] for r in mine), len(mine)
-            lines[-1].append(f"{'pass' if p == n else 'fail'} {p}/{n} {sum(r['cost'] for r in mine) / n:.2f} USD")
+        runs = [[r for r in rows if (r["task"], r["config"], r["errored"]) == (task, c, False)] for c in configs]
+        lines.append([task, *(f"{sum(r['passed'] for r in mine)}/{len(mine)} {fmean(r['cost'] for r in mine):.2f} USD"
+                              if mine else "-" for mine in runs)])
+        if all(runs):   # a task needs a counted run on both sides
+            diffs.append(fmean(r["passed"] for r in runs[-1]) - fmean(r["passed"] for r in runs[0]))
     widths = [max(len(line[i]) for line in lines) for i in range(len(configs) + 1)]
-    return "\n".join("  ".join(x.ljust(n) for x, n in zip(line, widths)).rstrip() for line in lines)
+    out = "\n".join("  ".join(x.ljust(n) for x, n in zip(line, widths)).rstrip() for line in lines)
+    if len(configs) < 2:
+        return out
+    better, worse = sum(d > 0 for d in diffs), sum(d < 0 for d in diffs)
+    cost = [fmean([r["cost"] for r in rows if r["config"] == c and not r["errored"]] or [0]) for c in configs]
+    return (f"{out}\n{configs[1]} against {configs[0]}: better on {better} tasks, worse on {worse}, "
+            f"equal on {len(diffs) - better - worse}, sign test p = {sign_test(better, worse):.2g}, "
+            f"cost {cost[1]:.2f} against {cost[0]:.2f} USD per run")
 
 
 @contextlib.contextmanager
@@ -232,11 +246,11 @@ def run_all(args):
                     rows.append(row)
                     with open(out, "a") as fh:
                         fh.write(json.dumps(row) + "\n")
-                    verdict = " ".join(["pass"] if row["passed"] else
+                    verdict = " ".join(["errored"] if row["errored"] else ["pass"] if row["passed"] else
                                        ["fail", *row["failed"]] + ["timeout"] * row["timed_out"])
                     print(f"{row['task']} {config} {n}: {verdict}, {row['seconds']} s, {row['cost']:.2f} USD, "
                           f"exit {row['exit']}", flush=True)
-    print(table(rows))
+    print(report(rows))
     print(f"runs: {out}")
     return 0
 
@@ -247,7 +261,7 @@ def main(argv):
     sub.add_parser("check").add_argument("task", nargs="*")
     r = sub.add_parser("run")
     r.add_argument("--ref")
-    r.add_argument("-k", type=int, default=3)
+    r.add_argument("-k", type=int, default=2)
     r.add_argument("--model")
     r.add_argument("--timeout", type=int, default=RUN_TIMEOUT)
     r.add_argument("task", nargs="*")

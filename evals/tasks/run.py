@@ -177,7 +177,7 @@ def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=A
     start, timed_out = time.monotonic(), False
     with open(os.path.join(w, "events.jsonl"), "w") as out, open(os.path.join(w, "stderr.log"), "w") as err:
         for leg, prompt in enumerate(prompts):   # the reply continues the session that the first leg left
-            if timed_out:
+            if timed_out or usage(w)[2]:   # no reply after a timeout or a provider error
                 break
             cmd = ["pi", "-p", "--mode", "json", "--session-dir", os.path.join(w, "sessions"),
                    *(["--model", model] if model else []), *(["--continue"] if leg else []), prompt]

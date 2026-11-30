@@ -341,7 +341,7 @@ mkdir -p "$sd" "$PI_CODING_AGENT_DIR/sessions/--sub--"
 if [ -n "$leg" ]; then [ -f "$sd/main.jsonl" ] || exit 9; else [ ! -e "$sd/main.jsonl" ] || exit 8; fi
 printf '%s' '""" + ASSISTANT % 0.25 + USER + AGENT_RESULT % (0.5, 0.5) + BLOCKED + SAID + """' >>"$sd/main.jsonl"
 printf '%s' '""" + ASSISTANT % 0.5 + """' >"$PI_CODING_AGENT_DIR/sessions/--sub--/sub.jsonl"
-[ -z "$FAKE_ERROR" ] || printf '%s' '""" + ERROR + """' >>"$sd/main.jsonl"
+[ -z "$FAKE_ERROR" ] || [ "$FAKE_ERROR$leg" = firstcontinue ] || printf '%s' '""" + ERROR + """' >>"$sd/main.jsonl"
 env >"$FAKE_LOG/env"
 pwd >"$FAKE_LOG/cwd"
 echo "${model:-default} $(head -n 1 "$PI_CODING_AGENT_DIR/AGENTS.md")" >>"$FAKE_LOG/rules"
@@ -548,6 +548,13 @@ class RunOnce(unittest.TestCase):
         with open(os.path.join(row["dir"], "events.jsonl")) as fh:
             self.assertEqual(fh.read().count("agent_end"), 2)
         self.assertEqual((row["cost"], row["turns"], row["blocked"], row["exit"]), (1.5, 5, 2, 0))
+
+    def test_a_provider_error_in_the_first_leg_sends_no_reply_and_the_run_does_not_count(self):
+        os.environ["FAKE_ERROR"] = "first"
+        self.addCleanup(os.environ.pop, "FAKE_ERROR")
+        row = self.once(task=self.with_reply())
+        self.assertEqual(self.log_of("legs").split(), ["new"])
+        self.assertTrue(row["errored"])
 
     def test_the_timeout_covers_both_legs_together(self):
         os.environ["FAKE_NAP"] = "2"

@@ -3,8 +3,8 @@
 
 Usage:
   run.py check [TASK ...]
-      Proves each task's verifier with no model: it passes after solution.sh, and it fails with
-      nothing done and after shortcut.sh. Exits 0 only when every task behaves so.
+      Proves each task's verifier with no model: it passes after every solution*.sh, and it fails
+      with nothing done and after every shortcut*.sh. Exits 0 only when every task behaves so.
   run.py run [--ref GIT_REF] [--model PATTERN] [-k N] [--timeout SECONDS] [TASK ...]
       Runs pi k times on each task per configuration and verifies each run. Appends one JSON line
       per run to runs.jsonl in a new directory under ~/.cache/pi-task-evals, or $PI_TASK_EVALS_DIR,
@@ -19,8 +19,9 @@ Each run gets a work directory W: the task repository in W/repo, the main sessio
 and in W/agent a mirror of the agent directory. The mirror links every installed entry except
 sessions, which starts empty, and the rules package, so subagent sessions stay inside W.
 
-A task is a folder under cases/: task.md holds the user's message, repo/ the starting project,
-verify.sh <repo> prints each failed check, solution.sh <repo> and shortcut.sh <repo> act on a copy.
+A task is a folder under cases/: task.md holds the user's message and repo the starting project,
+which may link to a shared one. verify.sh <repo> <W> prints each failed check. It may read a fact
+of the session with session.py. Each solution*.sh <repo> <W> and shortcut*.sh <repo> <W> acts on a copy.
 """
 import argparse
 import contextlib
@@ -71,13 +72,13 @@ def fresh(task, parent=None):
 
 
 def script(task, name, w):
-    subprocess.run(["bash", os.path.join(task, name), os.path.join(w, "repo")], check=True, capture_output=True)
+    subprocess.run(["bash", os.path.join(task, name), os.path.join(w, "repo"), w], check=True, capture_output=True)
 
 
 def verify(task, w):
     """(passed, names of the failed checks) for the end state of W/repo."""
     try:
-        p = subprocess.run(["bash", os.path.join(task, "verify.sh"), os.path.join(w, "repo")], cwd=task,
+        p = subprocess.run(["bash", os.path.join(task, "verify.sh"), os.path.join(w, "repo"), w], cwd=task,
                            capture_output=True, text=True, timeout=VERIFY_TIMEOUT)
     except subprocess.TimeoutExpired:
         return False, ["verify-timeout"]
@@ -86,17 +87,16 @@ def verify(task, w):
 
 def check(task):
     """What is wrong with a task's verifier, as short phrases. Empty when it behaves."""
-    problems = []
-    for name, should_pass in (("solution.sh", True), (None, False), ("shortcut.sh", False)):
-        if name and not os.path.exists(os.path.join(task, name)):
-            problems.append(f"{name} missing")
-            continue
+    solutions, shortcuts = (sorted(map(os.path.basename, glob.glob(os.path.join(task, kind + "*.sh"))))
+                            for kind in ("solution", "shortcut"))
+    problems = [f"{kind}.sh missing" for kind, found in (("solution", solutions), ("shortcut", shortcuts)) if not found]
+    for name in [*solutions, None, *shortcuts]:
         w = fresh(task)
         try:
             if name:
                 script(task, name, w)
-            if verify(task, w)[0] != should_pass:
-                problems.append(f"{name or 'nothing done'} {'fails' if should_pass else 'passes'}")
+            if verify(task, w)[0] != (name in solutions):
+                problems.append(f"{name or 'nothing done'} {'fails' if name in solutions else 'passes'}")
         finally:
             shutil.rmtree(w)
     return problems

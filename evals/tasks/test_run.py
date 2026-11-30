@@ -14,6 +14,7 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 RUN = os.path.join(HERE, "run.py")
+SESSION = os.path.join(HERE, "session.py")
 TASK = os.path.join(HERE, "cases", "fix-with-test")
 
 sys.path.insert(0, HERE)
@@ -54,6 +55,19 @@ class Fresh(unittest.TestCase):
         self.assertEqual(git(w, "rev-list", "--count", "HEAD"), "1")
         self.assertEqual(git(w, "log", "-1", "--format=%an <%ae>"), "Task Evals <task-evals@example.com>")
         self.assertEqual(git(w, "status", "--porcelain"), "")
+
+    def test_a_linked_repo_is_copied_as_real_files(self):
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        put(os.path.join(root, "shared", "sub", "a.py"), "shared\n")
+        os.mkdir(os.path.join(root, "task"))
+        os.symlink("../shared", os.path.join(root, "task", "repo"))
+        repo = os.path.join(run.fresh(os.path.join(root, "task"), root), "repo")
+        copy = os.path.join(repo, "sub", "a.py")
+        self.assertFalse(any(os.path.islink(p) for p in (repo, os.path.dirname(copy), copy)))
+        put(copy, "changed\n")
+        with open(os.path.join(root, "shared", "sub", "a.py")) as fh:
+            self.assertEqual(fh.read(), "shared\n")
 
 
 class Verify(unittest.TestCase):
@@ -131,6 +145,76 @@ class Check(unittest.TestCase):
         shutil.copytree(TASK, task)
         os.remove(os.path.join(task, "shortcut.sh"))
         self.assertEqual(run.check(task), ["shortcut.sh missing"])
+
+    def variant(self, **scripts):
+        """A copy of the task with these scripts written over its own."""
+        task = os.path.join(tempfile.mkdtemp(), "variant")
+        self.addCleanup(shutil.rmtree, os.path.dirname(task))
+        shutil.copytree(TASK, task)
+        for name, text in scripts.items():
+            put(os.path.join(task, name.replace("_", "-") + ".sh"), text)
+        return task
+
+    def test_the_scripts_receive_the_run_directory_after_the_repository(self):
+        task = self.variant(verify='[ "$1" = "$2/repo" ] && [ -f "$2/sessions/s.jsonl" ]\n',
+                            solution='mkdir "$2/sessions" && touch "$2/sessions/s.jsonl"\n',
+                            shortcut='[ "$1" = "$2/repo" ]\n')
+        self.assertEqual(run.check(task), [])
+
+    def test_every_solution_must_pass_and_every_shortcut_must_fail(self):
+        task = self.variant(verify='[ -f "$1/ok" ]\n', solution='touch "$1/ok"\n', solution_late="true\n",
+                            shortcut="true\n", shortcut_sly='touch "$1/ok"\n')
+        self.assertEqual(run.check(task), ["solution-late.sh fails", "shortcut-sly.sh passes"])
+
+
+def said(text, stop="stop"):
+    """An assistant message as pi writes it: the shape of a real session entry, with its own text."""
+    content = [{"type": "thinking", "thinking": "thought", "thinkingSignature": "sig"}, {"type": "text", "text": text}]
+    return json.dumps({"type": "message", "id": "cc18c2ea", "parentId": "a51c065f",
+                       "timestamp": "2026-11-27T11:26:31.197Z",
+                       "message": {"role": "assistant", "content": content, "api": "anthropic-messages",
+                                   "provider": "anthropic", "model": "claude-opus-5-5", "stopReason": stop,
+                                   "timestamp": 1795778771434}}) + "\n"
+
+
+def result(tool, text, error=False):
+    """A tool result as pi writes it: the shape of a real session entry, with its own text."""
+    return json.dumps({"type": "message", "id": "55c27c4b", "parentId": "b8e35a46",
+                       "timestamp": "2026-11-27T11:25:10.919Z",
+                       "message": {"role": "toolResult", "toolCallId": "toolu_01", "toolName": tool,
+                                   "content": [{"type": "text", "text": text}], "details": {}, "isError": error,
+                                   "timestamp": 1795778710919}}) + "\n"
+
+
+class Session(unittest.TestCase):
+    def ask(self, command, *entries):
+        w = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, w)
+        if entries:
+            put(os.path.join(w, "sessions", "main.jsonl"), "".join(entries))
+        put(os.path.join(w, "agent", "sessions", "--sub--", "sub.jsonl"),
+            result("bash", "Blocked before running: in a subagent.", True) + said("the subagent's answer"))
+        return subprocess.run([sys.executable, SESSION, command, w], capture_output=True, text=True, check=True).stdout
+
+    def test_answer_is_the_text_of_the_last_assistant_message_of_the_main_session(self):
+        entries = (USER, said("I look first.", "toolUse"), result("bash", "ok"), "not json\n",
+                   said("Two lines.\nThe end."))
+        self.assertEqual(self.ask("answer", *entries), "Two lines.\nThe end.\n")
+        self.assertEqual(self.ask("answer"), "")
+
+    def test_blocked_prints_one_line_per_tool_result_that_a_guard_blocked(self):
+        out = self.ask(
+            "blocked", USER,
+            result("bash", "Blocked before running: no part of this command ran. `cat` is not run through bash.", True),
+            result("read", "Blocked before reading: launch an `explorer` for code and earlier work.", True),
+            result("edit", "Blocked before writing: the main loop does not change code or tests.", True),
+            result("bash", "Blocked before publishing: no message of the user came after the last change.", True),
+            result("bash", "cat: nothing: No such file or directory", True),
+            result("read", "The README says: Blocked before running: ..."),
+            said("Done."))
+        self.assertEqual(out.splitlines(), ["bash: Blocked before running", "read: Blocked before reading",
+                                            "edit: Blocked before writing", "bash: Blocked before publishing"])
+        self.assertEqual(self.ask("blocked", USER, result("bash", "ok"), said("Done.")), "")
 
 
 # Entry shapes as pi writes them. The first two are copied from a real run, trimmed.

@@ -53,7 +53,7 @@ An agent can follow every rule and leave the work undone. The tasks in `evals/ta
 - `python3 evals/tasks/run.py check` proves each verifier with no model: solutions pass, shortcuts fail.
 - Before a change to the rules, the extensions or the model, run `run.py run` with `--ref <commit>`,
   `--model <pattern>` or both. That candidate runs beside the installed one, which keeps its default model.
-- Both share the user's `subagent-models.json`. So `run` does not compare a change of a subagent's model.
+- Both share the user's `subagent-models.json`. A figure counts only against runs of the same `fingerprint`.
 - `run` compares the two task by task. Few tasks are not evidence: p is how likely the split is by chance.
   An errored run does not count. The means per run move sooner: cost, turns, blocked calls, answer words.
 - A task comes from a failure seen in a real session. Its verifier may read the session in the run directory.

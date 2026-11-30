@@ -365,11 +365,44 @@ def fake_home(root):
     home = os.path.join(root, "home")
     package = os.path.join(home, run.PACKAGE)
     put(os.path.join(package, "AGENTS.md"), "installed rules\n")
+    put(os.path.join(package, "subagent-models.json"), json.dumps(
+        {"p": {"worker": {"model": "inherit", "thinking": "medium"}, "explorer": {"model": "small", "thinking": "low"}},
+         "q": {"worker": {"model": "q-big", "thinking": "high"}}}))
+    for args in (("init", "-q"), ("add", "-A"), ("commit", "-q", "-m", "rules")):
+        run.git(package, *args)
     put(os.path.join(home, "git", "github.com", "other", "pkg", "x"), "")
-    put(os.path.join(home, "settings.json"), "{}\n")
+    put(os.path.join(home, "settings.json"), json.dumps(
+        {"defaultProvider": "p", "defaultModel": "big", "defaultThinkingLevel": "high",
+         "modelThinkingLevels": {"p/big": "medium"}}))
+    put(os.path.join(home, "subagent-models.json"), json.dumps({"p": {"worker": {"model": "q/other"}}}))
     put(os.path.join(home, "sessions", "--old--", "old.jsonl"), USER)
     os.symlink(os.path.join(package, "AGENTS.md"), os.path.join(home, "AGENTS.md"))
     return home
+
+
+class Fingerprint(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        self.home = fake_home(self.root)
+        self.package = os.path.join(self.home, run.PACKAGE)
+        self.head = run.git(self.package, "rev-parse", "--short", "HEAD").strip()
+
+    def test_rules_model_and_the_subagents_merged_as_the_extension_merges_them(self):
+        self.assertEqual(run.fingerprint(self.package, None, self.home), {
+            "rules": self.head, "model": "p/big medium",
+            "subagents": {"worker": "q/other medium", "explorer": "p/small low"}})
+
+    def test_a_changed_tree_is_dirty_and_a_missing_user_file_leaves_the_base(self):
+        put(os.path.join(self.package, "new.md"), "")
+        os.remove(os.path.join(self.home, "subagent-models.json"))
+        found = run.fingerprint(self.package, None, self.home)
+        self.assertEqual(found["rules"], self.head + "+dirty")
+        self.assertEqual(found["subagents"], {"worker": "inherit medium", "explorer": "p/small low"})
+
+    def test_a_model_passed_sets_the_provider_of_the_subagents(self):
+        found = run.fingerprint(self.package, "q/fast", self.home)
+        self.assertEqual((found["model"], found["subagents"]), ("q/fast", {"worker": "q/q-big high"}))
 
 
 class Mirror(unittest.TestCase):
@@ -662,6 +695,18 @@ class RunOnce(unittest.TestCase):
         for temp in (tempfile.gettempdir(), "/tmp", "/private/tmp"):
             self.assertFalse(root.startswith(os.path.realpath(temp) + os.sep), temp)
             self.assertFalse(root.startswith(temp + os.sep), temp)
+
+    def test_each_row_and_the_start_of_the_report_say_which_configuration_ran(self):
+        stdout, rows = self.cli("--ref", "HEAD", "-k", "1")
+        head = subprocess.run(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], capture_output=True,
+                              text=True).stdout.strip()
+        mine = run.git(self.package, "rev-parse", "--short", "HEAD").strip()
+        self.assertEqual([r["fingerprint"]["rules"] for r in rows], [mine, head])
+        self.assertEqual(rows[0]["fingerprint"]["subagents"], {"worker": "q/other medium", "explorer": "p/small low"})
+        lines = stdout.splitlines()
+        self.assertEqual(lines[1], f"installed: rules {mine}, model p/big medium, worker q/other medium, "
+                                   "explorer p/small low")
+        self.assertTrue(lines[2].startswith(f"HEAD: rules {head}"), lines[2])
 
     def test_the_candidate_applies_ref_and_model_and_the_order_alternates(self):
         stdout, rows = self.cli("--ref", "HEAD", "--model", "m", "-k", "2")

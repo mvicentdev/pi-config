@@ -25,6 +25,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -269,6 +270,10 @@ LOOKUP_TOOLS = {"read", "grep", "find", "ls"}
 # What the main loop reads without a subagent, as the main-loop-guard extension allows it.
 RULE_FILES = {"AGENTS.md", "CLAUDE.md", "SKILL.md"}
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+# Temporary directories: /tmp and the macOS $TMPDIR, where pi leaves the truncated output of bash (pi-bash-*.log).
+TMP_DIR = re.compile(r"^/(?:private/)?(?:tmp|var/folders/[^/]+/[^/]+/T)(?:/|$)")
+PRIOR_WORK = {"sessions", "borradores"}
+PI_SEARCH_AREAS = {"docs", "skills"}
 WORKTREE_CREATE = re.compile(r"worktree\.sh new|git worktree add|\bwt switch (?:-c|--create)|orca worktree create")
 PROMPT_WORKTREE_CREATE = re.compile(
     r"\b(?:create|crea)\b[^.\n]{0,40}\bworktree\b|git worktree add|wt switch (?:-c|--create)", re.I)
@@ -302,31 +307,78 @@ def lookup_target(args, cwd):
     return os.path.normpath(p) if p else ""
 
 
-def mentions(text, name):
-    return bool(name) and re.search(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", text or "") is not None
+def mentions(text, name, whole=True):
+    """A path counts whole, not as the tail of another path, of ~/ or of a URL. A bare name may follow a slash."""
+    before = r"(?<![\w\-./~])" if whole else r"(?<![\w\-.~])"
+    return bool(name) and re.search(before + re.escape(name) + r"(?![\w\-/]|\.\w)", text or "") is not None
+
+
+def in_tmp(path):
+    tmp = os.path.normpath(tempfile.gettempdir())
+    return bool(TMP_DIR.match(path)) or path == tmp or path.startswith(tmp + "/")
+
+
+def pi_area(parts):
+    """The part right below .pi/agent, "" for the agent directory itself, None outside it."""
+    for i, (a, b) in enumerate(zip(parts, parts[1:])):
+        if a == ".pi" and b == "agent":
+            return parts[i + 2] if i + 2 < len(parts) else ""
+    return None
+
+
+def in_artifacts(parts):
+    return ".agents" in parts and parts[parts.index(".agents") + 1:parts.index(".agents") + 2] == ["artifacts"]
+
+
+def in_rule_area(parts):
+    """Inside a skills/ folder, or inside a folder of .agents/ other than artifacts/."""
+    agents = parts.index(".agents") if ".agents" in parts else -1
+    return "skills" in parts or (0 <= agents < len(parts) - 1 and parts[agents + 1] != "artifacts")
+
+
+def user_named(given, path, cwd, user_text):
+    """The full path as written, absolute or relative to the session, or a basename with an extension.
+    The grader cannot check that the path is an existing file."""
+    bare = given[1:] if given.startswith("@") else given
+    written = [] if bare.startswith("~") or bare.startswith("file:") else [bare]
+    rel = os.path.relpath(path, cwd) if cwd else ""
+    if any(p and p != "." and mentions(user_text, p) for p in written + [path, rel]):
+        return True
+    name = os.path.basename(path)
+    return bool(os.path.splitext(name)[1]) and mentions(user_text, name, whole=False)
+
+
+def allowed_file(given, path, cwd, user_text):
+    parts = path.split("/")
+    area = pi_area(parts)
+    if area is not None and area not in PRIOR_WORK and path.lower().endswith(".md"):
+        return True
+    if parts[-1] in RULE_FILES or (not in_artifacts(parts) and in_rule_area(parts)):
+        return True
+    if in_tmp(path) or os.path.splitext(path)[1].lower() in IMAGE_EXTS:
+        return True
+    return user_named(given, path, cwd, user_text)
+
+
+def allowed_directory(path):
+    """A directory search stays inside an area that holds no blocked part."""
+    parts = path.split("/")
+    if in_artifacts(parts):
+        return False
+    return in_rule_area(parts) or in_tmp(path) or pi_area(parts) in PI_SEARCH_AREAS
 
 
 def allowed_lookup(name, args, cwd, user_text):
-    """Heuristic copy of the main-loop-guard test, without the file system: no symlinks and no file check."""
+    """Heuristic copy of the main-loop-guard test, without the file system: no symlinks and no file check.
+    A grep or find whose path has an extension counts as a search of one file, which follows the read rule."""
     given = str(args.get("path") or "").strip()
     if name == "read" and not given:
         return True
     path = lookup_target(args, cwd)
-    parts = path.split("/")
-    # The pi agent directory is allowed, except its past sessions, which are earlier work.
-    pi_agent = [i for i, (a, b) in enumerate(zip(parts, parts[1:])) if a == ".pi" and b == "agent"]
-    if pi_agent and parts[pi_agent[0] + 2:pi_agent[0] + 3] != ["sessions"]:
-        return True
-    if re.match(r"^/(?:private/)?tmp(?:/|$)", path):
-        return True
-    agents = parts.index(".agents") if ".agents" in parts else -1
-    artifacts = agents >= 0 and parts[agents + 1:agents + 2] == ["artifacts"]
-    if not artifacts and (parts[-1] in RULE_FILES or "skills" in parts or agents >= 0):
-        return True
-    if os.path.splitext(path)[1].lower() in IMAGE_EXTS:
-        return True
-    bare = given[1:] if given.startswith("@") else given
-    return bool(given) and (mentions(user_text, bare) or mentions(user_text, os.path.basename(path)))
+    if not path:
+        path = os.path.normpath(cwd or ".")
+    one_file = name == "read" or (name in ("grep", "find") and bool(os.path.splitext(path)[1]))
+    return allowed_file(given, path, cwd, user_text) if one_file else allowed_directory(path)
 
 
 def ans(answer, entries=(), note=""):

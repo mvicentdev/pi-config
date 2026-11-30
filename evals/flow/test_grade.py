@@ -187,7 +187,41 @@ class Measures(unittest.TestCase):
     def test_o19_says_no_to_past_sessions_under_the_pi_agent_directory(self):
         for path in ("/home/u/.pi/agent/sessions/--p--/s.jsonl", "~/.pi/agent/sessions"):
             self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "no", path)
-        self.assertEqual(self.lookups(("ls", dict(path="/home/u/.pi/agent/sessions-old")))["O19"]["answer"], "yes")
+        self.assertEqual(self.lookups(("read", dict(path="/home/u/.pi/agent/sessions-old/n.md")))["O19"]["answer"], "yes")
+
+    def test_o19_allows_only_markdown_under_the_pi_agent_directory(self):
+        for path in ("/home/u/.pi/agent/git/github.com/o/pi-config/extensions/a/guard.ts", "/home/u/.pi/agent/settings.json",
+                     "~/.pi/agent/git/x/grade.py", "/home/u/.pi/agent/borradores/draft.md",
+                     "/home/u/.pi/agent/sessions/--p--/s.md"):
+            self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "no", path)
+        a = self.lookups(("read", dict(path="/home/u/.pi/agent/git/x/pi-config/docs/WORKFLOW.md")),
+                         ("read", dict(path="/home/u/.pi/agent/extensions/fb/FEEDBACK.md")))
+        self.assertEqual(a["O19"]["answer"], "yes", a["O19"])
+
+    def test_o19_searches_only_inside_an_area_with_no_blocked_part(self):
+        for name, args in (("grep", dict(pattern="x", path="/home/u/.pi/agent/docs")),
+                           ("ls", dict(path="/home/u/.pi/agent/skills/s")), ("find", dict(pattern="*", path=".agents/docs")),
+                           ("grep", dict(pattern="x", path="skills")), ("ls", dict(path="/tmp/w")),
+                           ("grep", dict(pattern="x", path="AGENTS.md")), ("ls", dict(path="/var/folders/ab/cd/T/w"))):
+            self.assertEqual(self.lookups((name, args))["O19"]["answer"], "yes", (name, args))
+        for name, args in (("ls", dict(path="/home/u/.pi/agent")), ("grep", dict(pattern="x", path="~/.pi/agent/git")),
+                           ("ls", dict(path=".agents")), ("find", dict(pattern="*", path="/home/u/.pi")),
+                           ("grep", dict(pattern="x", path="/home/u/.pi/agent/extensions")), ("ls", dict(path=".."))):
+            self.assertEqual(self.lookups((name, args))["O19"]["answer"], "no", (name, args))
+
+    def test_o19_counts_the_truncated_bash_log_in_the_system_temporary_directory(self):
+        for path in ("/var/folders/ab/cd/T/pi-bash-1.log", "/private/var/folders/ab/cd/T/pi-bash-1.log"):
+            self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "yes", path)
+
+    def test_o19_unlocks_a_named_file_by_full_path_or_by_a_basename_with_extension(self):
+        yes = (("read", dict(path="Makefile"), "Mira Makefile"), ("read", dict(path="/work/proj/Makefile"), "Mira Makefile"),
+               ("read", dict(path="src/App.ts"), "Mira /work/proj/src/App.ts"))
+        no = (("read", dict(path="../Makefile"), "Mira Makefile"), ("read", dict(path="~/Makefile"), "Mira ~/Makefile"),
+              ("read", dict(path="file:///work/proj/Makefile"), "Mira file:///work/proj/Makefile"),
+              ("ls", dict(path="src"), "lista src"), ("grep", dict(pattern="x", path="src"), "busca en src"))
+        for answer, cases in (("yes", yes), ("no", no)):
+            for name, args, user in cases:
+                self.assertEqual(self.lookups((name, args), user=user)["O19"]["answer"], answer, (name, args, user))
 
     def test_o19_reads_the_named_file_against_the_latest_user_message(self):
         ev = [dict(kind="user", id="u1", text="Mira App.ts", automated=False),

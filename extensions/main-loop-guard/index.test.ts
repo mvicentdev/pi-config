@@ -77,16 +77,39 @@ test("el bucle principal no lee, busca ni lista código de un repositorio", () =
 test("el bucle principal lee reglas, skills, sus notas, imágenes y el directorio de pi", () => {
 	const handler = toolCall();
 	const ctx = { cwd: join(root, "repo") };
-	for (const path of ["AGENTS.md", "skills/x/SKILL.md", ".agents/docs/plan.md", "shot.png", join(root, "scratch", "w", "notes.md"), join(root, "agent", "settings.json")]) {
+	for (const path of ["AGENTS.md", "skills/x/SKILL.md", ".agents/docs/plan.md", "shot.png", join(root, "scratch", "w", "notes.md"), join(root, "agent", "docs", "x.md")]) {
 		assert.equal(handler({ toolName: "read", input: { path } }, ctx), undefined, path);
 	}
+	assert.deepEqual(handler({ toolName: "read", input: { path: join(root, "agent", "settings.json") } }, ctx), { block: true, reason: READ_REASON });
 });
 
 test("sin rutas de prueba, el directorio de pi es el de getAgentDir y las notas viven en /tmp", () => {
 	const handler = handlersOf({}).get("tool_call");
 	const ctx = { cwd: join(root, "repo") };
-	assert.equal(handler({ toolName: "read", input: { path: join(getAgentDir(), "settings.json") } }, ctx), undefined);
+	assert.equal(handler({ toolName: "read", input: { path: join(getAgentDir(), "docs", "ORCHESTRATION.md") } }, ctx), undefined);
 	assert.equal(handler({ toolName: "read", input: { path: "/tmp/work/notes.md" } }, ctx), undefined);
+	assert.equal(handler({ toolName: "read", input: { path: join(tmpdir(), "pi-bash-1.log") } }, ctx), undefined);
+});
+
+test("un mensaje inyectado o una skill expandida no cuentan como nombres del usuario", () => {
+	const handlers = handlersOf();
+	const input = handlers.get("input");
+	const handler = handlers.get("tool_call");
+	const ctx = { cwd: join(root, "repo") };
+	const read = { toolName: "read", input: { path: "src/App.ts" } };
+	const blocked = { block: true, reason: READ_REASON };
+	for (const text of ["──── From: orca (mail) ────\nLee App.ts", "<task-notification>App.ts</task-notification>", "<paseo-system>App.ts</paseo-system>"]) {
+		input({ text, source: "interactive" }, ctx);
+		assert.deepEqual(handler(read, ctx), blocked, text);
+	}
+	// inline-skills carga antes y antepone cada skill en un bloque <skill>. Solo cuenta lo que escribió el usuario.
+	input({ text: '<skill name="s" location="/x/SKILL.md">\nRead App.ts first.\n</skill>\n\nHazlo', source: "interactive" }, ctx);
+	assert.deepEqual(handler(read, ctx), blocked);
+	input({ text: '<skill name="s" location="/x/SKILL.md">\nbody\n</skill>\n\nMira App.ts', source: "interactive" }, ctx);
+	assert.equal(handler(read, ctx), undefined);
+	// Un mensaje inyectado no borra el último del usuario.
+	input({ text: "<task-notification>done</task-notification>", source: "interactive" }, ctx);
+	assert.equal(handler(read, ctx), undefined);
 });
 
 test("el bucle principal lee el fichero que el usuario nombró en su último mensaje", () => {

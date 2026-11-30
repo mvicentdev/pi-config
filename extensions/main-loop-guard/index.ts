@@ -8,12 +8,17 @@
 // Cada Agent pasa a run_in_background: false y lleva al final STOP_LINE.
 
 // El bucle principal llenó su contexto al reunir él mismo el trabajo anterior y sus notas.
-// Así que read, grep, find y ls solo llegan a las reglas, las skills, sus notas en /tmp y las imágenes.
+// Así que read, grep, find y ls solo llegan a las reglas, las skills, el markdown de pi, los temporales y las imágenes.
 // También llegan a un fichero que el usuario nombró en su último mensaje.
 // El resto lo reúne un `explorer` o un `researcher`.
-// El evento input da el texto que escribió el usuario, antes de expandir skills y plantillas.
+
+// pi pasa el texto de input por cada extensión en orden de carga, y cada una ve el texto que dejó la anterior.
+// inline-skills carga antes y antepone bloques <skill>. Se quitan para quedarse con lo que escribió el usuario.
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { injected } from "../shared/injected.ts";
 import { DEFAULT_SCRATCH, prepareLaunch, toolCallReason } from "./guard.ts";
+
+const SKILL_BLOCK = /<skill\s[^>]*>[\s\S]*?<\/skill>\s*/g;
 
 export interface GuardPaths {
 	agentDir?: string;
@@ -23,7 +28,7 @@ export interface GuardPaths {
 export default function mainLoopGuard(pi: ExtensionAPI, paths: GuardPaths = {}) {
 	let userText = "";
 	pi.on("input", (event) => {
-		if (event.source !== "extension") userText = event.text;
+		if (event.source !== "extension" && !injected(event.text)) userText = event.text.replace(SKILL_BLOCK, "");
 	});
 	pi.on("tool_call", (event, ctx) => {
 		prepareLaunch(event.toolName, event.input);

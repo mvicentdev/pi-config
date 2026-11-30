@@ -147,7 +147,7 @@ def usage(w):
 def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=AGENT_DIR):
     """Runs pi once on a fresh copy of the task with the rules package package, and verifies the end state."""
     w = fresh(task, parent)
-    env = {k: v for k, v in os.environ.items() if k not in ("PI_SESSION_FILE", "PI_SESSION_ID")}
+    env = {k: v for k, v in os.environ.items() if k not in ("PI_SESSION_FILE", "PI_SESSION_ID", "PI_CODING_AGENT_SESSION_DIR")}
     env["PI_CODING_AGENT_DIR"] = agent_dir(os.path.join(w, "agent"), package, home)
     with open(os.path.join(task, "task.md")) as fh:
         prompt = fh.read()
@@ -161,17 +161,16 @@ def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=A
             p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-        finally:
-            try:
-                os.killpg(p.pid, signal.SIGKILL)   # also whatever the agent left running
-            except ProcessLookupError:
-                pass
-            p.wait()
+        finally:   # SIGTERM first: only pi's handler kills the commands it started in their own groups
+            for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, None)):
+                with contextlib.suppress(ProcessLookupError, subprocess.TimeoutExpired):
+                    os.killpg(p.pid, sig)
+                    p.wait(timeout=wait)
     seconds = round(time.monotonic() - start, 1)
     ok, failed = verify(task, w)
     cost, turns = usage(w)
     return {"passed": ok and not timed_out, "failed": failed, "seconds": seconds, "cost": round(cost, 4),
-            "turns": turns, "timed_out": timed_out, "dir": w}
+            "turns": turns, "timed_out": timed_out, "exit": p.returncode, "dir": w}
 
 
 def summary(rows):

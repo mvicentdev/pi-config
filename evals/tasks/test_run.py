@@ -25,6 +25,14 @@ def git(w, *args):
                           check=True).stdout.strip()
 
 
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
 def put(path, text):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as fh:
@@ -104,7 +112,13 @@ env >"$FAKE_LOG/env"
 pwd >"$FAKE_LOG/cwd"
 head -n 1 "$PI_CODING_AGENT_DIR/AGENTS.md" >>"$FAKE_LOG/rules"
 printf '%s' "$1" >"$FAKE_LOG/prompt"
-if [ -n "$FAKE_SLEEP" ]; then sleep 60 & echo $! >"$FAKE_LOG/child"; wait; fi
+if [ -n "$FAKE_SLEEP" ]; then
+  # Like pi's bash tool: a detached child in its own process group, killed only by pi's SIGTERM handler.
+  set -m; sleep 60 & child=$!; set +m
+  echo $child >"$FAKE_LOG/child"
+  trap 'kill $child; exit 143' TERM
+  wait
+fi
 echo '{"type":"agent_end"}'
 """
 
@@ -201,7 +215,8 @@ class RunOnce(unittest.TestCase):
         self.log = os.path.join(self.root, "log")
         os.makedirs(self.log)
         env = {"PATH": bin_dir + os.pathsep + os.environ["PATH"], "FAKE_LOG": self.log,
-               "PI_SESSION_FILE": "/parent.jsonl", "PI_SESSION_ID": "parent"}
+               "PI_SESSION_FILE": "/parent.jsonl", "PI_SESSION_ID": "parent",
+               "PI_CODING_AGENT_SESSION_DIR": "/parent-sessions"}
         old = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
         self.addCleanup(lambda: [os.environ.pop(k) if v is None else os.environ.update({k: v})
@@ -224,8 +239,8 @@ class RunOnce(unittest.TestCase):
             self.assertEqual(self.log_of("prompt"), fh.read())
         env = dict(line.split("=", 1) for line in self.log_of("env").splitlines() if "=" in line)
         self.assertEqual(env["PI_CODING_AGENT_DIR"], os.path.join(w, "agent"))
-        self.assertNotIn("PI_SESSION_FILE", env)
-        self.assertNotIn("PI_SESSION_ID", env)
+        leaked = {"PI_SESSION_FILE", "PI_SESSION_ID", "PI_CODING_AGENT_SESSION_DIR"} & env.keys()
+        self.assertEqual(leaked, set())
         self.assertEqual(os.listdir(os.path.join(self.home, "sessions")), ["--old--"])
 
     def test_the_row_holds_the_verdict_cost_and_turns(self):
@@ -235,6 +250,7 @@ class RunOnce(unittest.TestCase):
         self.assertAlmostEqual(row["cost"], 0.75)
         self.assertEqual(row["turns"], 2)
         self.assertFalse(row["timed_out"])
+        self.assertEqual(row["exit"], 0)
 
     def test_a_timeout_fails_the_run_and_kills_its_processes(self):
         os.environ["FAKE_SLEEP"] = "1"
@@ -243,7 +259,9 @@ class RunOnce(unittest.TestCase):
         self.assertTrue(row["timed_out"])
         self.assertFalse(row["passed"])
         self.assertLess(row["seconds"], 30)
+        self.assertEqual(row["exit"], 143)
         child = int(self.log_of("child"))
+        self.assertNotEqual(os.getpgid(child) if alive(child) else None, os.getpgid(0))
         with self.assertRaises(ProcessLookupError):
             for _ in range(20):
                 os.kill(child, 0)

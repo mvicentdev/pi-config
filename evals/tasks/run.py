@@ -168,23 +168,28 @@ def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=A
     env = {k: v for k, v in os.environ.items()
            if k not in ("PI_SESSION_FILE", "PI_SESSION_ID", "PI_CODING_AGENT_SESSION_DIR")}
     env["PI_CODING_AGENT_DIR"] = agent_dir(os.path.join(w, "agent"), package, home)
-    with open(os.path.join(task, "task.md")) as fh:
-        prompt = fh.read()
-    cmd = ["pi", "-p", "--mode", "json", "--session-dir", os.path.join(w, "sessions"),
-           *(["--model", model] if model else []), prompt]
+    prompts = []
+    for name in filter(os.path.isfile, (os.path.join(task, "task.md"), os.path.join(task, "reply.md"))):
+        with open(name) as fh:
+            prompts.append(fh.read())
     start, timed_out = time.monotonic(), False
     with open(os.path.join(w, "events.jsonl"), "w") as out, open(os.path.join(w, "stderr.log"), "w") as err:
-        p = subprocess.Popen(cmd, cwd=os.path.join(w, "repo"), env=env, stdin=subprocess.DEVNULL, stdout=out,
-                             stderr=err, start_new_session=True)
-        try:
-            p.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            timed_out = True
-        finally:   # SIGTERM first: only pi's handler kills the commands it started in their own groups
-            for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, None)):
-                with contextlib.suppress(ProcessLookupError, subprocess.TimeoutExpired):
-                    os.killpg(p.pid, sig)
-                    p.wait(timeout=wait)
+        for leg, prompt in enumerate(prompts):   # the reply continues the session that the first leg left
+            if timed_out:
+                break
+            cmd = ["pi", "-p", "--mode", "json", "--session-dir", os.path.join(w, "sessions"),
+                   *(["--model", model] if model else []), *(["--continue"] if leg else []), prompt]
+            p = subprocess.Popen(cmd, cwd=os.path.join(w, "repo"), env=env, stdin=subprocess.DEVNULL, stdout=out,
+                                 stderr=err, start_new_session=True)
+            try:
+                p.wait(timeout=max(0, start + timeout - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                timed_out = True
+            finally:   # SIGTERM first: only pi's handler kills the commands it started in their own groups
+                for sig, wait in ((signal.SIGTERM, 10), (signal.SIGKILL, None)):
+                    with contextlib.suppress(ProcessLookupError, subprocess.TimeoutExpired):
+                        os.killpg(p.pid, sig)
+                        p.wait(timeout=wait)
     seconds = round(time.monotonic() - start, 1)
     ok, failed = verify(task, w)
     cost, turns, errored = usage(w)

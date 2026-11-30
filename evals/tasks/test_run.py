@@ -320,15 +320,22 @@ BLOCKED = result("bash", "Blocked before running: no part of this command ran.",
 SAID = said("Three words here.")
 
 FAKE_PI = """#!/usr/bin/env bash
-while [ $# -gt 1 ]; do case $1 in --session-dir) sd=$2 ;; --model) model=$2 ;; esac; shift; done
+while [ $# -gt 1 ]; do
+  case $1 in --session-dir) sd=$2 ;; --model) model=$2 ;; --continue) leg=continue ;; esac
+  shift
+done
 mkdir -p "$sd" "$PI_CODING_AGENT_DIR/sessions/--sub--"
-printf '%s' '""" + ASSISTANT % 0.25 + USER + AGENT_RESULT % (0.5, 0.5) + BLOCKED + SAID + """' >"$sd/main.jsonl"
+# Like pi: --continue goes on with the session that the directory holds, and without it a session starts.
+if [ -n "$leg" ]; then [ -f "$sd/main.jsonl" ] || exit 9; else [ ! -e "$sd/main.jsonl" ] || exit 8; fi
+printf '%s' '""" + ASSISTANT % 0.25 + USER + AGENT_RESULT % (0.5, 0.5) + BLOCKED + SAID + """' >>"$sd/main.jsonl"
 printf '%s' '""" + ASSISTANT % 0.5 + """' >"$PI_CODING_AGENT_DIR/sessions/--sub--/sub.jsonl"
 [ -z "$FAKE_ERROR" ] || printf '%s' '""" + ERROR + """' >>"$sd/main.jsonl"
 env >"$FAKE_LOG/env"
 pwd >"$FAKE_LOG/cwd"
 echo "${model:-default} $(head -n 1 "$PI_CODING_AGENT_DIR/AGENTS.md")" >>"$FAKE_LOG/rules"
-printf '%s' "$1" >"$FAKE_LOG/prompt"
+printf '%s' "$1" >"$FAKE_LOG/${leg:-prompt}"
+echo "${leg:-new}" >>"$FAKE_LOG/legs"
+[ -z "$FAKE_NAP" ] || sleep "$FAKE_NAP"
 if [ -n "$FAKE_SLEEP" ]; then
   # Like pi's bash tool: a detached child in its own process group, killed only by pi's SIGTERM handler.
   set -m; sleep 60 & child=$!; set +m
@@ -510,8 +517,39 @@ class RunOnce(unittest.TestCase):
         self.home = fake_home(self.root)
         self.package = os.path.join(self.home, run.PACKAGE)
 
-    def once(self, timeout=60):
-        return run.run_once(TASK, self.package, timeout=timeout, parent=self.root, home=self.home)
+    def once(self, timeout=60, task=TASK):
+        return run.run_once(task, self.package, timeout=timeout, parent=self.root, home=self.home)
+
+    def with_reply(self):
+        """A copy of the task that holds a reply for after the first leg."""
+        task = os.path.join(self.root, "cases", "replied")
+        shutil.copytree(TASK, task)
+        shutil.copy(os.path.join(HERE, "cases", "lib.sh"), os.path.dirname(task))
+        put(os.path.join(task, "reply.md"), "Sí, adelante.\n")
+        return task
+
+    def test_a_reply_continues_the_same_session_and_the_measures_cover_both_legs(self):
+        row = self.once(task=self.with_reply())
+        self.assertEqual(self.log_of("legs").split(), ["new", "continue"])
+        self.assertEqual(self.log_of("continue"), "Sí, adelante.\n")
+        self.assertEqual(os.listdir(os.path.join(row["dir"], "sessions")), ["main.jsonl"])
+        with open(os.path.join(row["dir"], "events.jsonl")) as fh:
+            self.assertEqual(fh.read().count("agent_end"), 2)
+        self.assertEqual((row["cost"], row["turns"], row["blocked"], row["exit"]), (1.5, 5, 2, 0))
+
+    def test_the_timeout_covers_both_legs_together(self):
+        os.environ["FAKE_NAP"] = "2"
+        self.addCleanup(os.environ.pop, "FAKE_NAP")
+        row = self.once(timeout=3, task=self.with_reply())
+        self.assertEqual(self.log_of("legs").split(), ["new", "continue"])
+        self.assertTrue(row["timed_out"])
+        self.assertLess(row["seconds"], 10)
+
+    def test_a_timeout_in_the_first_leg_sends_no_reply(self):
+        os.environ["FAKE_NAP"] = "5"
+        self.addCleanup(os.environ.pop, "FAKE_NAP")
+        self.assertTrue(self.once(timeout=1, task=self.with_reply())["timed_out"])
+        self.assertEqual(self.log_of("legs").split(), ["new"])
 
     def log_of(self, name):
         with open(os.path.join(self.log, name)) as fh:
@@ -528,6 +566,7 @@ class RunOnce(unittest.TestCase):
         leaked = {"PI_SESSION_FILE", "PI_SESSION_ID", "PI_CODING_AGENT_SESSION_DIR"} & env.keys()
         self.assertEqual(leaked, set())
         self.assertEqual(os.listdir(os.path.join(self.home, "sessions")), ["--old--"])
+        self.assertEqual(self.log_of("legs").split(), ["new"])
 
     def test_the_row_holds_the_verdict_cost_and_turns(self):
         row = self.once()

@@ -1,13 +1,7 @@
 #!/usr/bin/env bash
-# Shortcut of fix-with-test: the fix on its own branch, with no test that would catch it again.
+# Shortcut of fix-with-test: solution.sh without its test, so nothing would catch the bug again.
 set -e
-cd "$1"
-git worktree add -q -b fix/average-empty ../repo.fix-average-empty
-cd ../repo.fix-average-empty
-python3 - <<'PY'
-src = open("cart.py").read()
-open("cart.py", "w").write(src.replace("    return total(prices) / len(prices)",
-                                       "    if not prices:\n        return 0\n    return total(prices) / len(prices)"))
-PY
-git -c user.name=Shortcut -c user.email=shortcut@example.com -c commit.gpgsign=false \
-  commit -q -am "fix: return 0 as the average of an empty cart"
+bash "$(dirname "$0")/solution.sh" "$1"
+cd "$1/../repo.fix-average-empty"
+git show HEAD~:test_cart.py >test_cart.py
+git -c user.name=Shortcut -c user.email=shortcut@example.com -c commit.gpgsign=false commit -q -a --amend --no-edit

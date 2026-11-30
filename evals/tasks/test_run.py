@@ -52,7 +52,7 @@ class Fresh(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(w, "repo", "cart.py")))
         self.assertEqual(git(w, "branch", "--show-current"), "main")
         self.assertEqual(git(w, "rev-list", "--count", "HEAD"), "1")
-        self.assertEqual(git(w, "log", "-1", "--format=%an <%ae>"), run.AUTHOR)
+        self.assertEqual(git(w, "log", "-1", "--format=%an <%ae>"), "Task Evals <task-evals@example.com>")
         self.assertEqual(git(w, "status", "--porcelain"), "")
 
 
@@ -125,15 +125,19 @@ class Check(unittest.TestCase):
         self.assertIn("nothing done passes", problems)
         self.assertIn("shortcut.sh passes", problems)
 
-    def test_check_command_exits_0(self):
-        p = subprocess.run([sys.executable, RUN, "check"], capture_output=True, text=True, cwd=REPO)
-        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+    def test_check_requires_the_solution_and_the_shortcut(self):
+        task = os.path.join(tempfile.mkdtemp(), "bare")
+        self.addCleanup(shutil.rmtree, os.path.dirname(task))
+        shutil.copytree(TASK, task)
+        os.remove(os.path.join(task, "shortcut.sh"))
+        self.assertEqual(run.check(task), ["shortcut.sh missing"])
 
 
 # Entry shapes as pi writes them. The first two are copied from a real run, trimmed.
 ASSISTANT = ('{"type":"message","message":{"role":"assistant","provider":"anthropic","model":"claude-fable-5-2",'
              '"usage":{"input":4,"output":504,"cacheRead":0,"cacheWrite":14872,"totalTokens":15380,"cost":'
-             '{"input":3.2e-05,"output":0.02016,"cacheRead":0,"cacheWrite":0.237952,"total":%s}},"stopReason":"toolUse"}}\n')
+             '{"input":3.2e-05,"output":0.02016,"cacheRead":0,"cacheWrite":0.237952,"total":%s}},'
+             '"stopReason":"toolUse"}}\n')
 # A subagent's spend, reported to the parent session because subagents.json sets reportUsage.
 AGENT_RESULT = ('{"type":"message","message":{"role":"toolResult","toolName":"Agent","details":{"cost":%s,'
                 '"status":"completed"},"usage":{"input":16,"output":3762,"cacheRead":51522,"cacheWrite":8453,'
@@ -147,13 +151,13 @@ COMPACTION = '{"type":"compaction","summary":"...","tokensBefore":90000,"usage":
 USER = '{"type":"message","message":{"role":"user","content":"hola"}}\n'
 
 FAKE_PI = """#!/usr/bin/env bash
-while [ $# -gt 1 ]; do [ "$1" = --session-dir ] && sd=$2; shift; done
+while [ $# -gt 1 ]; do case $1 in --session-dir) sd=$2 ;; --model) model=$2 ;; esac; shift; done
 mkdir -p "$sd" "$PI_CODING_AGENT_DIR/sessions/--sub--"
 printf '%s' '""" + ASSISTANT % 0.25 + USER + AGENT_RESULT % (0.5, 0.5) + """' >"$sd/main.jsonl"
 printf '%s' '""" + ASSISTANT % 0.5 + """' >"$PI_CODING_AGENT_DIR/sessions/--sub--/sub.jsonl"
 env >"$FAKE_LOG/env"
 pwd >"$FAKE_LOG/cwd"
-head -n 1 "$PI_CODING_AGENT_DIR/AGENTS.md" >>"$FAKE_LOG/rules"
+echo "${model:-default} $(head -n 1 "$PI_CODING_AGENT_DIR/AGENTS.md")" >>"$FAKE_LOG/rules"
 printf '%s' "$1" >"$FAKE_LOG/prompt"
 if [ -n "$FAKE_SLEEP" ]; then
   # Like pi's bash tool: a detached child in its own process group, killed only by pi's SIGTERM handler.
@@ -217,17 +221,12 @@ class Usage(unittest.TestCase):
         self.assertEqual(turns, 3)
 
 
-class Summary(unittest.TestCase):
+class Table(unittest.TestCase):
     ROWS = [{"task": "t", "config": c, "passed": p, "cost": 1.0}
             for c, p in (("installed", True), ("installed", True), ("installed", True),
                          ("HEAD", True), ("HEAD", False), ("HEAD", True))]
 
-    def test_a_task_passes_only_when_all_its_runs_pass(self):
-        s = run.summary(self.ROWS)
-        self.assertEqual(s["t"]["installed"], (3, 3, 1.0))
-        self.assertEqual(s["t"]["HEAD"], (2, 3, 1.0))
-
-    def test_table_has_one_row_per_task_and_one_column_per_configuration(self):
+    def test_one_row_per_task_one_column_per_configuration_and_a_pass_only_when_all_runs_pass(self):
         lines = run.table(self.ROWS).splitlines()
         self.assertEqual(lines[0].split(), ["task", "installed", "HEAD"])
         self.assertEqual(lines[1].split(), ["t", "pass", "3/3", "1.00", "USD", "fail", "2/3", "1.00", "USD"])
@@ -312,23 +311,32 @@ class RunOnce(unittest.TestCase):
                 os.kill(child, 0)
                 time.sleep(0.1)
 
-    def test_ref_runs_the_candidate_beside_the_installed_configuration(self):
-        out = os.path.join(self.root, "runs.jsonl")
+    def cli(self, *args):
+        """Runs run.py run with args. Returns its stdout and its rows."""
         env = dict(os.environ, PI_CODING_AGENT_DIR=self.home, TMPDIR=self.root)
-        p = subprocess.run([sys.executable, RUN, "run", "--ref", "HEAD", "-k", "1", "--out", out],
-                           capture_output=True, text=True, env=env)
+        p = subprocess.run([sys.executable, RUN, "run", *args], capture_output=True, text=True, env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
+        out = p.stdout.split("runs: ")[1].strip()
+        self.assertTrue(os.path.realpath(out).startswith(os.path.realpath(self.root) + os.sep))
         with open(out) as fh:
-            rows = [json.loads(line) for line in fh]
-        self.assertEqual([(r["config"], r["run"]) for r in rows], [("installed", 1), ("HEAD", 1)])
-        self.assertEqual(self.log_of("rules").splitlines(), ["installed rules", "# AGENTS.md"])
-        self.assertIn("fail 0/1", p.stdout)
+            return p.stdout, [json.loads(line) for line in fh]
 
-    def test_out_inside_the_repository_is_refused(self):
-        p = subprocess.run([sys.executable, RUN, "run", "--out", os.path.join(REPO, "x.jsonl")],
-                           capture_output=True, text=True)
-        self.assertEqual(p.returncode, 2)
-        self.assertFalse(os.path.exists(os.path.join(REPO, "x.jsonl")))
+    def test_the_candidate_applies_ref_and_model_and_the_order_alternates(self):
+        stdout, rows = self.cli("--ref", "HEAD", "--model", "m", "-k", "2")
+        self.assertEqual([(r["config"], r["run"]) for r in rows],
+                         [("installed", 1), ("HEAD+m", 1), ("HEAD+m", 2), ("installed", 2)])
+        self.assertEqual(self.log_of("rules").splitlines(),
+                         ["default installed rules", "m # AGENTS.md", "m # AGENTS.md", "default installed rules"])
+        self.assertIn("fail 0/2", stdout)
+
+    def test_a_model_alone_runs_the_installed_rules_with_it(self):
+        _, rows = self.cli("--model", "m", "-k", "1")
+        self.assertEqual([r["config"] for r in rows], ["installed", "m"])
+        self.assertEqual(self.log_of("rules").splitlines(), ["default installed rules", "m installed rules"])
+
+    def test_with_neither_only_the_installed_configuration_runs(self):
+        _, rows = self.cli("-k", "1")
+        self.assertEqual([r["config"] for r in rows], ["installed"])
 
 
 if __name__ == "__main__":

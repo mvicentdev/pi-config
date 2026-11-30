@@ -184,6 +184,11 @@ class Measures(unittest.TestCase):
                          user="Mira App.ts")
         self.assertEqual(a["O19"]["answer"], "yes", a["O19"])
 
+    def test_o19_says_no_to_past_sessions_under_the_pi_agent_directory(self):
+        for path in ("/home/u/.pi/agent/sessions/--p--/s.jsonl", "~/.pi/agent/sessions"):
+            self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "no", path)
+        self.assertEqual(self.lookups(("ls", dict(path="/home/u/.pi/agent/sessions-old")))["O19"]["answer"], "yes")
+
     def test_o19_reads_the_named_file_against_the_latest_user_message(self):
         ev = [dict(kind="user", id="u1", text="Mira App.ts", automated=False),
               dict(kind="user", id="u2", text="Ahora otra cosa", automated=False),

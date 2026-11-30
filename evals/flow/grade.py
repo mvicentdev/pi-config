@@ -313,7 +313,9 @@ def allowed_lookup(name, args, cwd, user_text):
         return True
     path = lookup_target(args, cwd)
     parts = path.split("/")
-    if any(a == ".pi" and b == "agent" for a, b in zip(parts, parts[1:])):
+    # The pi agent directory is allowed, except its past sessions, which are earlier work.
+    pi_agent = [i for i, (a, b) in enumerate(zip(parts, parts[1:])) if a == ".pi" and b == "agent"]
+    if pi_agent and parts[pi_agent[0] + 2:pi_agent[0] + 3] != ["sessions"]:
         return True
     if re.match(r"^/(?:private/)?tmp(?:/|$)", path):
         return True

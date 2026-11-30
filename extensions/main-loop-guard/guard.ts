@@ -140,7 +140,10 @@ export function readReason(toolName: string, input: unknown, cwd: string, scope:
 	if (!given && toolName === "read") return null;
 	const target = absolute(given ?? ".", cwd, scope.home ?? homedir());
 	const paths = [target, realLocation(target)];
-	if (underAny(paths, [scope.agentDir, ...scope.scratch])) return null;
+	// Las sesiones pasadas son contexto de trabajo anterior: las reúne un subagente.
+	const sessions = underAny(paths, [join(scope.agentDir, "sessions")]);
+	if (!sessions && underAny(paths, [scope.agentDir])) return null;
+	if (underAny(paths, scope.scratch)) return null;
 	if (paths.some(ruleDocument)) return null;
 	if (paths.some((path) => IMAGE_EXTENSIONS.has(extname(path).toLowerCase()))) return null;
 	if (userNamed(given, paths, scope.userText)) return null;

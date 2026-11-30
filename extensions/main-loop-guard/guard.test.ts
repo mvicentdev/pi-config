@@ -218,6 +218,13 @@ test("deja leer todo el directorio de pi, también a través de sus enlaces", ()
 	assert.equal(readReason("read", { path: pathToFileURL(join(agentDir, "settings.json")).href }, repo, scope), null);
 });
 
+test("las sesiones pasadas del directorio de pi las reúne un subagente", () => {
+	assert.equal(readReason("read", { path: join(agentDir, "sessions", "--p--", "s.jsonl") }, repo, scope), READ_REASON);
+	assert.equal(readReason("ls", { path: join(agentDir, "sessions") }, repo, scope), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "x" }, join(agentDir, "sessions"), scope), READ_REASON);
+	assert.equal(readReason("ls", { path: join(agentDir, "sessions-old") }, repo, scope), null);
+});
+
 test("deja leer las notas del directorio temporal por su ruta escrita y por la real", () => {
 	assert.equal(readReason("read", { path: join(root, "scratch-link", "work", "notes.md") }, repo, scope), null);
 	assert.equal(readReason("read", { path: join(scratch, "work", "notes.md") }, repo, scope), null);

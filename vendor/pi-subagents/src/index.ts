@@ -1476,6 +1476,9 @@ Terse command-style prompts produce shallow, generic work.
           description: "If true, fork parent conversation into the agent. Default: false (fresh context).",
         }),
       ),
+      cwd: Type.Optional(
+        Type.String({ description: "Absolute path where the agent works, e.g. a git worktree. Defaults to the current directory." }),
+      ),
       ...isolationParam(isWorktreeIsolationEnabled()),
     }),
 
@@ -1961,6 +1964,7 @@ Terse command-style prompts produce shallow, generic work.
           thinkingLevel: thinking,
           isBackground: true,
           isolation,
+          cwd: params.cwd,
           invocation: agentInvocation,
           rootSessionId: ctx.sessionManager.getSessionId(),
           ...bgCallbacks,
@@ -2134,6 +2138,7 @@ Terse command-style prompts produce shallow, generic work.
           inheritContext,
           thinkingLevel: thinking,
           isolation,
+          cwd: params.cwd,
           invocation: agentInvocation,
           signal,
           rootSessionId: ctx.sessionManager.getSessionId(),

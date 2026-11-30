@@ -59,10 +59,11 @@ function operands(name: string, args: readonly string[]): string[] {
 	return paths;
 }
 
-function readsRepository(name: string, args: readonly string[], cwd: string, inRepo: (path: string) => boolean): boolean {
-	const paths = operands(name, args);
-	const targets = paths.length ? paths.map((path) => resolve(cwd, expandHome(path))) : [cwd];
-	return targets.some(inRepo);
+// Devuelve las rutas absolutas que lee dentro de un repositorio, o null. Sin operandos lee cwd y no nombra ninguna.
+function readsRepository(name: string, args: readonly string[], cwd: string, inRepo: (path: string) => boolean): string[] | null {
+	const paths = operands(name, args).map((path) => resolve(cwd, expandHome(path)));
+	const inside = paths.filter(inRepo);
+	return inside.length || (!paths.length && inRepo(cwd)) ? inside : null;
 }
 
 function changeDirectory(cwd: string, args: readonly string[]): string {
@@ -72,13 +73,16 @@ function changeDirectory(cwd: string, args: readonly string[]): string {
 }
 
 // fff indexa por ruta absoluta cualquier copia de trabajo, sin `cd`.
-export function blockReason({ name, directory }: { name: string; directory: string | null }, cwd: string): string {
+export function blockReason({ name, directory, paths }: { name: string; directory: string | null; paths: readonly string[] }, cwd: string): string {
 	const where = directory && directory !== cwd ? ` For ${directory}, pass absolute paths under it to read, grep and find.` : "";
+	const files = paths.join(", ");
 	return [
 		`Blocked before running: no part of this command ran. \`${name}\` is not run through bash inside a repository.`,
 		name === "sed -i"
-			? "Change a file with the edit tool, one call per file with all its edits."
-			: "Read a file with the read tool, using offset/limit for a range. For several files, call read once per file in the same block.",
+			? `Change ${files || "a file"} with the edit tool, one call per file with all its edits.`
+			: files
+				? `Read ${files} with the read tool, one call per file in the same block, using offset/limit for a range.`
+				: "Read a file with the read tool, using offset/limit for a range. For several files, call read once per file in the same block.",
 		`Search contents with the grep tool and paths with the find tool.${where}`,
 		"Rerun git, builds and the other parts in a bash call of their own.",
 		"Piping another command's output (`cmd | tail`), exact counts (`… | wc -l`), `cat > file` writes and reads outside any repository are allowed.",
@@ -90,7 +94,7 @@ export function fileCommand(
 	command: string,
 	cwd: string = process.cwd(),
 	inRepo: (path: string) => boolean = insideRepository,
-): { name: string; directory: string | null } | null {
+): { name: string; directory: string | null; paths: string[] } | null {
 	for (const segment of stripLiterals(command).split(/&&|\|\||;|&|\n|\$\(|`/)) {
 		const pipeline = segment.split("|");
 		const last = pipeline.at(-1)?.trim().split(/\s+/)[0];
@@ -100,7 +104,9 @@ export function fileCommand(
 		if (name === "cat" && pipeline.length === 1 && writesToFile(words)) continue;
 		if (name === "cd") cwd = changeDirectory(cwd, words.slice(1));
 		const shown = name === "sed" && words.some((word) => /^(-[a-zA-Z]*i|--in-place)/.test(word)) ? "sed -i" : name;
-		if (name && FILE_COMMANDS.has(name) && readsRepository(name, words.slice(1), cwd, inRepo)) return { name: shown, directory: inRepo(cwd) ? cwd : null };
+		const paths = name && FILE_COMMANDS.has(name) ? readsRepository(name, words.slice(1), cwd, inRepo) : null;
+		// El aviso solo nombra rutas si todas son literales simples.
+		if (paths) return { name: shown, directory: inRepo(cwd) ? cwd : null, paths: paths.every((path) => /^[\w./@:-]+$/.test(path)) ? [...new Set(paths)] : [] };
 	}
 	return null;
 }

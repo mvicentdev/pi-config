@@ -93,6 +93,29 @@ test("el aviso de sed -i remite a la herramienta de edición", () => {
 	assert.equal(check("sed -n 1p a.md"), "sed");
 });
 
+test("el aviso nombra en absoluto los ficheros del repositorio", () => {
+	const paths = (command: string, cwd = "/repo") => fileCommand(command, cwd, inRepo)?.paths;
+	const reason = (command: string, cwd = "/repo") => blockReason(fileCommand(command, cwd, inRepo)!, cwd);
+	assert.deepEqual(paths("cd /repo/wt && git status && cat a.ts b.ts", "/tmp"), ["/repo/wt/a.ts", "/repo/wt/b.ts"]);
+	assert.deepEqual(paths("grep Foo /tmp/a.txt /repo/b.txt", "/tmp"), ["/repo/b.txt"]);
+	assert.match(reason("cat /repo/a.ts", "/tmp"), /Read \/repo\/a\.ts with the read tool/);
+	assert.deepEqual(paths("sed -i s/a/b/ a.md"), ["/repo/a.md"]);
+	assert.match(reason("sed -i s/a/b/ a.md"), /Change \/repo\/a\.md with the edit tool/);
+	assert.equal(check("sed -i 's/a/b/' /repo/a.md", "/tmp"), "sed -i");
+	assert.deepEqual(paths('cat "docs/a b.md"'), []);
+	assert.equal(check('cat "docs/a b.md"'), "cat");
+	assert.deepEqual(paths("cat 0< a"), []);
+	assert.deepEqual(paths("cat a a"), ["/repo/a"]);
+	assert.deepEqual(paths("echo $(cat a)"), []);
+	assert.deepEqual(paths("tail -n +20 a.md"), []);
+	assert.deepEqual(paths("cat src/*.ts"), []);
+	assert.deepEqual(paths("( cat a )"), []);
+	assert.deepEqual(paths("cat a\\ b.md"), []);
+	assert.deepEqual(paths("cat a # note"), []);
+	assert.deepEqual(paths("grep -rn Foo"), []);
+	assert.match(reason("grep -rn Foo"), /Read a file with the read tool/);
+});
+
 test("reconoce un repositorio por su directorio .git", () => {
 	assert.equal(insideRepository(import.meta.dirname), true);
 	assert.equal(insideRepository("/"), false);

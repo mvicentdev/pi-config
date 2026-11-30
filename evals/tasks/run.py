@@ -15,8 +15,8 @@ Usage:
       candidate runs too: the installed configuration with the rules of GIT_REF, from a detached
       worktree removed at the end, and with the model PATTERN. Even rounds run the candidate first, and
       one line compares the two task by task. More tasks tell more than more runs.
-      Each line holds the run's fingerprint: the commit of its rules, the main model and thinking that
-      its session recorded, and the model and thinking of each subagent. The output ends with each one.
+      Each line holds the run's fingerprint: its rules commit, the main model and thinking its session
+      recorded, and each subagent's model and thinking. Before the last line, the summary lists each one.
 
 Each run gets a work directory W: the task repository in W/repo, its origin in W/origin.git, the main
 session in W/sessions, and in W/agent a mirror of the agent directory. The mirror links every installed

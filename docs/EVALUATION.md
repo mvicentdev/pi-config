@@ -9,8 +9,7 @@ A rule costs context in every session. So it stays only while it changes what th
 
 - Run the report before you change a rule, and again after enough sessions under the new rules.
 - Run it when the user asks how the agents follow their rules.
-- Write the report outside the repository:
-  `python3 evals/flow/grade.py --report --out /tmp/<work>/report.md`.
+- Write the report outside the repository: `python3 evals/flow/grade.py --report --out /tmp/<work>/report.md`.
 - Read the outcome measures first. They count corrections, main loop cost, subagent cost and failed
   subagents, per rules version and per week.
 
@@ -53,7 +52,8 @@ An agent can follow every rule and leave the work undone. The tasks in `evals/ta
 - `python3 evals/tasks/run.py check` proves each verifier with no model: solutions pass, shortcuts fail.
 - Before a change to the rules, the extensions or the model, run `run.py run` with `--ref <commit>`,
   `--model <pattern>` or both. That candidate runs beside the installed one, which keeps its default model.
-- Both share the user's `subagent-models.json`. A figure counts only against runs of the same `fingerprint`.
+- Both share the user's `subagent-models.json`. A figure is compared only with runs of the same `fingerprint`,
+  or with the candidate of the same round.
 - `run` compares the two task by task. Few tasks are not evidence: p is how likely the split is by chance.
   An errored run does not count. The means per run move sooner: cost, turns, blocked calls, answer words.
 - A task comes from a failure seen in a real session. Its verifier may read the session in the run directory.

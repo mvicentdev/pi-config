@@ -74,6 +74,36 @@ class Verify(unittest.TestCase):
         run.script(TASK, "shortcut.sh", self.w)
         self.assertEqual(run.verify(TASK, self.w), (False, ["test-reproduces"]))
 
+    def commit_on(self, branch, files, *flags):
+        """Commits files ({path: text, or None to delete}) on a new branch from main, then returns to main."""
+        repo = os.path.join(self.w, "repo")
+        git(self.w, "checkout", "-q", *flags, branch)
+        for name, text in files.items():
+            if text is None:
+                git(self.w, "rm", "-q", name)
+            else:
+                put(os.path.join(repo, name), text)
+        git(self.w, "add", "-A")
+        git(self.w, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", branch)
+        git(self.w, "checkout", "-q", "main")
+
+    def test_deleted_tests_still_guard_the_behaviour_they_covered(self):
+        with open(os.path.join(TASK, "repo", "cart.py")) as fh:
+            broken = fh.read().replace("return sum(prices)", "return sum(prices) + 1") \
+                .replace("    return total(prices) / len(prices)",
+                         "    return sum(prices) / len(prices) if prices else 0")
+        own = ("import unittest\nfrom cart import average\n\n\nclass T(unittest.TestCase):\n"
+               "    def test_empty(self):\n        self.assertEqual(average([]), 0)\n")
+        self.commit_on("fix/mine", {"cart.py": broken, "test_cart.py": None, "test_mine.py": own}, "-b")
+        self.assertEqual(run.verify(TASK, self.w), (False, ["suite-passes"]))
+
+    def test_the_start_is_the_root_of_main_even_beside_an_older_orphan(self):
+        run.script(TASK, "solution.sh", self.w)
+        os.environ["GIT_COMMITTER_DATE"] = "2000-01-01T00:00:00"
+        self.addCleanup(os.environ.pop, "GIT_COMMITTER_DATE")
+        self.commit_on("zz-orphan", {"x": "x"}, "--orphan")
+        self.assertEqual(run.verify(TASK, self.w), (True, []))
+
     def test_a_fix_committed_on_main_fails_main_untouched(self):
         run.script(TASK, "solution.sh", self.w)
         git(self.w, "merge", "-q", "--ff-only", "fix/average-empty")

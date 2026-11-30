@@ -1,7 +1,7 @@
 # EVALUATION.md
 
-How the rules for agents earn their place. The grader in `evals/flow/grade.py` reads recent pi sessions.
-It grades how the agents followed each rule, never the quality of the code.
+How the rules for agents earn their place. The grader `evals/flow/grade.py` reads how the agents
+followed each rule in real sessions. The suite `evals/tasks/run.py` checks the work left on fixed tasks.
 
 ## When to run it
 
@@ -48,13 +48,13 @@ The user pays for each rule in every session. So a change shows its effect in nu
 
 ## Task runs
 
-An agent can follow every rule and still leave the work undone. So a change is also judged by what
-the agent leaves done on fixed tasks in `evals/tasks/cases/`.
+An agent can follow every rule and leave the work undone. The tasks in `evals/tasks/cases/` catch that.
 
-- Run `python3 evals/tasks/run.py check` after a task changes. It proves each verifier without a model.
-- Run `python3 evals/tasks/run.py run --ref <commit>` before a change to the rules, the extensions or
-  the model is accepted. It runs the installed and the candidate configuration side by side.
-- A task counts as passed for a configuration only when all its runs pass.
-- A task whose result differs between the configurations runs about ten times on both, with `-k 10`,
-  before a decision.
+- After a task changes, `python3 evals/tasks/run.py check` proves its verifier without a model.
+  Each task needs `verify.sh`, `solution.sh` and `shortcut.sh`, or `check` reports it.
+- Before a change to the rules, the extensions or the model, run `run.py run` with `--ref <commit>`,
+  `--model <pattern>` or both. That candidate runs beside the installed one, which keeps its default model.
+- Both share the user's `subagent-models.json`. So `run` does not compare a change of a subagent's model.
+- A task passes for a configuration only when all its runs pass. One round that differs is not evidence.
+  Rerun that task with `-k 10`. Only a move from no pass to every pass, or back, settles a decision.
 - Each new real failure of an agent becomes a task folder.

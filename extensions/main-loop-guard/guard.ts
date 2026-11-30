@@ -150,14 +150,19 @@ function userNamed(given: string, target: string, cwd: string, text: string | un
 	return extname(name) !== "" && mentions(text, name, false);
 }
 
+// El trabajo anterior se bloquea antes de cada permiso: .agents/artifacts/ y las sesiones y borradores de pi.
+function priorWork(paths: string[], scope: ReadScope): boolean {
+	return paths.some(inArtifacts) || underAny(paths, PRIOR_WORK.map((dir) => join(scope.agentDir, dir)));
+}
+
 // Un fichero se lee sin subagente si es una regla, una skill, markdown de pi, un temporal, una imagen o lo nombró el usuario.
+// Del trabajo anterior solo se lee el fichero que nombró el usuario.
 function fileAllowed(given: string, target: string, cwd: string, scope: ReadScope): boolean {
 	const paths = [target, realLocation(target)];
-	const agentDir = scope.agentDir;
-	const prior = underAny(paths, PRIOR_WORK.map((dir) => join(agentDir, dir)));
-	if (!prior && paths.every((path) => extname(path).toLowerCase() === ".md") && underAny(paths, [agentDir])) return true;
+	if (priorWork(paths, scope)) return userNamed(given, target, cwd, scope.userText);
+	if (paths.every((path) => extname(path).toLowerCase() === ".md") && underAny(paths, [scope.agentDir])) return true;
 	if (paths.some((path) => RULE_FILES.has(basename(path)))) return true;
-	if (!paths.some(inArtifacts) && paths.some(inRuleArea)) return true;
+	if (paths.some(inRuleArea)) return true;
 	if (underAny(paths, scope.scratch)) return true;
 	if (paths.some((path) => IMAGE_EXTENSIONS.has(extname(path).toLowerCase()))) return true;
 	return userNamed(given, target, cwd, scope.userText);
@@ -167,9 +172,19 @@ function fileAllowed(given: string, target: string, cwd: string, scope: ReadScop
 // El directorio de pi, .agents y cualquier antepasado de un área bloqueada quedan fuera.
 function directoryAllowed(target: string, scope: ReadScope): boolean {
 	const paths = [target, realLocation(target)];
-	if (paths.some(inArtifacts)) return false;
+	if (priorWork(paths, scope)) return false;
 	if (paths.some(inRuleArea)) return true;
 	return underAny(paths, [...scope.scratch, ...AGENT_SEARCH_AREAS.map((dir) => join(scope.agentDir, dir))]);
+}
+
+const GLOB = /[*?[\]{}]/;
+
+// pi-fff toma la ruta de grep, find y ls como un glob. Cuenta el directorio antes del primer tramo con un comodín.
+function staticPrefix(path: string): string {
+	const segments = path.split("/");
+	const first = segments.findIndex((segment) => GLOB.test(segment));
+	const prefix = segments.slice(0, first).join("/");
+	return prefix || (path.startsWith("/") ? "/" : ".");
 }
 
 export function readReason(toolName: string, input: unknown, cwd: string, scope: ReadScope): string | null {
@@ -177,6 +192,10 @@ export function readReason(toolName: string, input: unknown, cwd: string, scope:
 	const raw = (input as Record<string, unknown>).path;
 	const given = typeof raw === "string" && raw.trim() ? raw : undefined;
 	if (!given && toolName === "read") return null;
+	if (given && toolName !== "read" && GLOB.test(given)) {
+		const prefix = absolute(staticPrefix(given.trim()), cwd, scope.home ?? homedir());
+		return directoryAllowed(prefix, scope) ? null : READ_REASON;
+	}
 	// grep, find y ls sin ruta recorren el directorio de la sesión.
 	const target = absolute(given ?? ".", cwd, scope.home ?? homedir());
 	const file = toolName === "read" || ((toolName === "grep" || toolName === "find") && isFile(target));

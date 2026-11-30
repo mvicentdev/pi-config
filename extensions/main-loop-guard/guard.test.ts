@@ -213,6 +213,33 @@ test("busca solo dentro de un área sin partes bloqueadas", () => {
 	}
 });
 
+test("una ruta con comodines se juzga por su prefijo fijo, con la regla de directorio", () => {
+	for (const tool of ["grep", "find", "ls"]) {
+		for (const path of [".agents/**", ".agents/*/x.md", ".agents/artifact?/**", "{src,lib}/**", "**/*.ts", "src/[ab]*.ts", join(agentDir, "*", "*.md")]) {
+			assert.equal(readReason(tool, { pattern: "x", path }, repo, scope), READ_REASON, `${tool} ${path}`);
+		}
+		for (const path of ["skills/**/SKILL.md", ".agents/docs/*.md", join(agentDir, "docs", "**")]) {
+			assert.equal(readReason(tool, { pattern: "x", path }, repo, scope), null, `${tool} ${path}`);
+		}
+	}
+});
+
+test("artifacts, sesiones y borradores se bloquean antes de cada permiso, salvo el fichero nombrado", () => {
+	const inside = join(agentDir, "git", "src", ".agents", "artifacts");
+	mkdirSync(inside, { recursive: true });
+	for (const file of ["old.md", "AGENTS.md", "shot.png"]) writeFileSync(join(inside, file), "x\n");
+	mkdirSync(join(repo, ".agents", "artifacts", "skills"), { recursive: true });
+	mkdirSync(join(scratch, ".agents", "artifacts"), { recursive: true });
+	for (const path of [join(inside, "old.md"), join(inside, "AGENTS.md"), join(inside, "shot.png"), ".agents/artifacts/skills/SKILL.md",
+		join(scratch, ".agents", "artifacts", "n.md"), join(agentDir, "sessions", "SKILL.md"), join(agentDir, "borradores", "a.png"),
+		join(agentDir, "sessions", "skills", "s.md")]) {
+		assert.equal(readReason("read", { path }, repo, scope), READ_REASON, path);
+	}
+	assert.equal(readReason("ls", { path: join(scratch, ".agents", "artifacts") }, repo, scope), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "x", path: join(agentDir, "sessions", "skills") }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(inside, "old.md") }, repo, { ...scope, userText: "Retoma old.md" }), null);
+});
+
 test("un grep o find sobre un solo fichero sigue la regla de read", () => {
 	assert.equal(readReason("grep", { pattern: "x", path: "AGENTS.md" }, repo, scope), null);
 	assert.equal(readReason("find", { pattern: "x", path: join(agentDir, "extensions", "fb", "FEEDBACK.md") }, repo, scope), null);

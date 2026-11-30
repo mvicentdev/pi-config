@@ -273,6 +273,7 @@ IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
 # Temporary directories: /tmp and the macOS $TMPDIR, where pi leaves the truncated output of bash (pi-bash-*.log).
 TMP_DIR = re.compile(r"^/(?:private/)?(?:tmp|var/folders/[^/]+/[^/]+/T)(?:/|$)")
 PRIOR_WORK = {"sessions", "borradores"}
+GLOB = re.compile(r"[*?\[\]{}]")
 PI_SEARCH_AREAS = {"docs", "skills"}
 WORKTREE_CREATE = re.compile(r"worktree\.sh new|git worktree add|\bwt switch (?:-c|--create)|orca worktree create")
 PROMPT_WORKTREE_CREATE = re.compile(
@@ -348,12 +349,18 @@ def user_named(given, path, cwd, user_text):
     return bool(os.path.splitext(name)[1]) and mentions(user_text, name, whole=False)
 
 
+def prior_work(parts):
+    """Blocked before any allow rule: .agents/artifacts/ and the sessions and drafts of the pi agent directory."""
+    return in_artifacts(parts) or pi_area(parts) in PRIOR_WORK
+
+
 def allowed_file(given, path, cwd, user_text):
     parts = path.split("/")
-    area = pi_area(parts)
-    if area is not None and area not in PRIOR_WORK and path.lower().endswith(".md"):
+    if prior_work(parts):
+        return user_named(given, path, cwd, user_text)
+    if pi_area(parts) is not None and path.lower().endswith(".md"):
         return True
-    if parts[-1] in RULE_FILES or (not in_artifacts(parts) and in_rule_area(parts)):
+    if parts[-1] in RULE_FILES or in_rule_area(parts):
         return True
     if in_tmp(path) or os.path.splitext(path)[1].lower() in IMAGE_EXTS:
         return True
@@ -363,7 +370,7 @@ def allowed_file(given, path, cwd, user_text):
 def allowed_directory(path):
     """A directory search stays inside an area that holds no blocked part."""
     parts = path.split("/")
-    if in_artifacts(parts):
+    if prior_work(parts):
         return False
     return in_rule_area(parts) or in_tmp(path) or pi_area(parts) in PI_SEARCH_AREAS
 
@@ -374,6 +381,12 @@ def allowed_lookup(name, args, cwd, user_text):
     given = str(args.get("path") or "").strip()
     if name == "read" and not given:
         return True
+    if name != "read" and GLOB.search(given):
+        # pi-fff takes the path as a glob: judge the directory before the first segment with a metacharacter.
+        segments = given.split("/")
+        first = next(i for i, s in enumerate(segments) if GLOB.search(s))
+        prefix = "/".join(segments[:first]) or ("/" if given.startswith("/") else ".")
+        return allowed_directory(lookup_target(dict(path=prefix), cwd))
     path = lookup_target(args, cwd)
     if not path:
         path = os.path.normpath(cwd or ".")

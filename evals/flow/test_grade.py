@@ -209,6 +209,23 @@ class Measures(unittest.TestCase):
                            ("grep", dict(pattern="x", path="/home/u/.pi/agent/extensions")), ("ls", dict(path=".."))):
             self.assertEqual(self.lookups((name, args))["O19"]["answer"], "no", (name, args))
 
+    def test_o19_judges_a_glob_path_by_its_static_prefix(self):
+        for name in ("grep", "find", "ls"):
+            for path in (".agents/**", ".agents/*/x.md", ".agents/artifact?/**", "{src,lib}/**", "**/*.ts",
+                         "/home/u/.pi/agent/*/*.md"):
+                self.assertEqual(self.lookups((name, dict(pattern="x", path=path)))["O19"]["answer"], "no", (name, path))
+            for path in ("skills/**/SKILL.md", ".agents/docs/*.md", "/home/u/.pi/agent/docs/**"):
+                self.assertEqual(self.lookups((name, dict(pattern="x", path=path)))["O19"]["answer"], "yes", (name, path))
+
+    def test_o19_blocks_prior_work_before_any_allow_rule_except_a_named_file(self):
+        for path in ("/home/u/.pi/agent/git/x/.agents/artifacts/old.md", "/home/u/.pi/agent/git/x/.agents/artifacts/AGENTS.md",
+                     ".agents/artifacts/skills/SKILL.md", "/tmp/w/.agents/artifacts/n.md", ".agents/artifacts/shot.png",
+                     "/home/u/.pi/agent/sessions/SKILL.md", "/home/u/.pi/agent/borradores/skills/a.md"):
+            self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "no", path)
+        self.assertEqual(self.lookups(("ls", dict(path="/tmp/w/.agents/artifacts")))["O19"]["answer"], "no")
+        a = self.lookups(("read", dict(path="/home/u/.pi/agent/git/x/.agents/artifacts/old.md")), user="Retoma old.md")
+        self.assertEqual(a["O19"]["answer"], "yes")
+
     def test_o19_counts_the_truncated_bash_log_in_the_system_temporary_directory(self):
         for path in ("/var/folders/ab/cd/T/pi-bash-1.log", "/private/var/folders/ab/cd/T/pi-bash-1.log"):
             self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "yes", path)

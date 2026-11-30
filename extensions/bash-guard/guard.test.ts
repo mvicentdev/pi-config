@@ -70,7 +70,11 @@ test("rechaza la lectura de un repositorio aunque se trabaje fuera", () => {
 
 test("no toma por ruta el patrón ni la expresión de find", () => {
 	assert.equal(check("grep -A 3 Foo /tmp/a.txt"), null);
-	assert.equal(check("grep -e Foo /tmp/a.txt"), "grep");
+	assert.equal(check("grep -e Foo /tmp/a.txt"), null);
+	assert.equal(check("grep -v -e x -e y /tmp/a.log | head"), null);
+	assert.equal(check("grep -e Foo a.txt"), "grep");
+	assert.equal(check("grep -e </repo/x Foo", "/tmp"), "grep");
+	assert.equal(check("grep -e 0<a.txt /tmp/b"), "grep");
 	assert.equal(check("find /tmp -name x"), null);
 	assert.equal(check("cd .. && cat a", "/repo"), null);
 	assert.equal(check("cat a", "/repo/.."), null);
@@ -81,6 +85,12 @@ test("el aviso nombra el repositorio de un cd a otra copia", () => {
 	assert.match(reason("cd /repo/worktrees/feat && git status && grep -rn Foo src"), /For \/repo\/worktrees\/feat, pass absolute/);
 	assert.doesNotMatch(reason("cd /repo && cat a.ts"), /absolute/);
 	assert.doesNotMatch(reason("cd /tmp && cat /repo/a"), /absolute/);
+});
+
+test("el aviso de sed -i remite a la herramienta de edición", () => {
+	assert.equal(check("sed -i '' s/a/b/ a.md"), "sed -i");
+	assert.match(blockReason(fileCommand("sed -i '' s/a/b/ a.md", "/repo", inRepo)!, "/repo"), /edit tool/);
+	assert.equal(check("sed -n 1p a.md"), "sed");
 });
 
 test("reconoce un repositorio por su directorio .git", () => {

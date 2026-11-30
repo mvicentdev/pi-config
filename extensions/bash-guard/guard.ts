@@ -47,6 +47,11 @@ function operands(name: string, args: readonly string[]): string[] {
 			continue;
 		}
 		if (name === "find" && /^[-(!]/.test(arg)) break;
+		// `-e` toma el patrón como palabra siguiente.
+		if (PATTERN_FIRST.has(name) && /^(-e|--regexp|--expression)$/.test(arg)) {
+			if (!/^\d*</.test(rest[0] ?? "")) rest.shift();
+			continue;
+		}
 		if (arg.startsWith("-") || /^\d+$/.test(arg)) continue;
 		if (skipPattern) skipPattern = false;
 		else paths.push(arg);
@@ -71,7 +76,9 @@ export function blockReason({ name, directory }: { name: string; directory: stri
 	const where = directory && directory !== cwd ? ` For ${directory}, pass absolute paths under it to read, grep and find.` : "";
 	return [
 		`Blocked before running: no part of this command ran. \`${name}\` is not run through bash inside a repository.`,
-		"Read a file with the read tool, using offset/limit for a range. For several files, call read once per file in the same block.",
+		name === "sed -i"
+			? "Change a file with the edit tool, one call per file with all its edits."
+			: "Read a file with the read tool, using offset/limit for a range. For several files, call read once per file in the same block.",
 		`Search contents with the grep tool and paths with the find tool.${where}`,
 		"Rerun git, builds and the other parts in a bash call of their own.",
 		"Piping another command's output (`cmd | tail`), exact counts (`… | wc -l`), `cat > file` writes and reads outside any repository are allowed.",
@@ -92,7 +99,8 @@ export function fileCommand(
 		const name = words[0]?.replace(/^.*\//, "");
 		if (name === "cat" && pipeline.length === 1 && writesToFile(words)) continue;
 		if (name === "cd") cwd = changeDirectory(cwd, words.slice(1));
-		if (name && FILE_COMMANDS.has(name) && readsRepository(name, words.slice(1), cwd, inRepo)) return { name, directory: inRepo(cwd) ? cwd : null };
+		const shown = name === "sed" && words.some((word) => /^(-[a-zA-Z]*i|--in-place)/.test(word)) ? "sed -i" : name;
+		if (name && FILE_COMMANDS.has(name) && readsRepository(name, words.slice(1), cwd, inRepo)) return { name: shown, directory: inRepo(cwd) ? cwd : null };
 	}
 	return null;
 }

@@ -15,7 +15,7 @@ So does the closing question of a request for go. Each decision awaiting the use
 
 ### Every message
 
-- Gather the context first, then converse in short turns.
+- Have a subagent gather the context first, then converse in short turns.
 - Write neutral, professional Castilian Spanish with native expression.
 - Give each needed fact once. Cut each sentence that restates an earlier one or a value a block shows.
 - Give the detail only after the user says they do not understand.

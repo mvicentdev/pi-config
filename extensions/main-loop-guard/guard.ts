@@ -1,10 +1,13 @@
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const EDIT_REASON =
 	"Blocked before writing: the main loop does not change code or tests in a repository. Hand this change to a `worker` subagent with a complete brief: the goal, the exact paths, what stays untouched and the command that proves it.";
+
+export const READ_REASON =
+	"Blocked before reading: the main loop gathers no context itself. Launch an `explorer` for code, notes, earlier work or git history, or a `researcher` for outside sources, with a self-contained prompt. Read directly only rule documents, skills, a file the user named and your notes under /tmp.";
 
 export const STOP_LINE = "Stop and report any fact that breaks this plan.";
 
@@ -71,9 +74,89 @@ export function lspFixReason(input: Record<string, unknown>, cwd: string): strin
 	return judge(resolve(base, path));
 }
 
-export function toolCallReason(toolName: string, input: unknown, cwd: string, home: string = homedir()): string | null {
+// Lo que el bucle principal lee sin subagente. agentDir es el directorio de pi (getAgentDir). scratch son sus notas (/tmp).
+// userText es el último mensaje del usuario. home sustituye a ~ en las pruebas.
+export interface ReadScope {
+	agentDir: string;
+	scratch: string[];
+	userText?: string;
+	home?: string;
+}
+
+export const DEFAULT_SCRATCH = ["/tmp"];
+
+const LOOKUP_TOOLS = new Set(["read", "grep", "find", "ls"]);
+const RULE_FILES = new Set(["AGENTS.md", "CLAUDE.md", "SKILL.md"]);
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
+
+function within(path: string, root: string): boolean {
+	const rel = relative(root, path);
+	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+// Cada raíz cuenta por su ruta escrita y por su ruta real: ~/.pi/agent enlaza docs/ y AGENTS.md, y /tmp es /private/tmp en macOS.
+function underAny(paths: string[], roots: string[]): boolean {
+	const all = roots.flatMap((root) => [resolve(root), realLocation(resolve(root))]);
+	return paths.some((path) => all.some((root) => within(path, root)));
+}
+
+// .agents/artifacts guarda trabajo anterior y notas: es contexto que reúne un subagente, no una regla.
+function ruleDocument(path: string): boolean {
+	const parts = path.split(sep);
+	const agents = parts.indexOf(".agents");
+	if (agents >= 0 && parts[agents + 1] === "artifacts") return false;
+	return RULE_FILES.has(basename(path)) || parts.includes("skills") || agents >= 0;
+}
+
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function mentions(text: string, name: string): boolean {
+	return new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`).test(text);
+}
+
+function isFile(path: string): boolean {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+}
+
+// El usuario nombró el objetivo cuando su mensaje cita la ruta pasada o, para un fichero, su nombre.
+// Un grep sin ruta no pasa por aquí: el directorio de la sesión no lo nombra el usuario.
+function userNamed(given: string | undefined, paths: string[], text: string | undefined): boolean {
+	if (!text || !given) return false;
+	const bare = given.trim().replace(/^@/, "");
+	if (bare && bare !== "." && bare !== ".." && mentions(text, bare)) return true;
+	return paths.some((path) => mentions(text, path) || (isFile(path) && mentions(text, basename(path))));
+}
+
+export function readReason(toolName: string, input: unknown, cwd: string, scope: ReadScope): string | null {
+	if (!LOOKUP_TOOLS.has(toolName) || !input || typeof input !== "object") return null;
+	const raw = (input as Record<string, unknown>).path;
+	const given = typeof raw === "string" && raw.trim() ? raw : undefined;
+	if (!given && toolName === "read") return null;
+	const target = absolute(given ?? ".", cwd, scope.home ?? homedir());
+	const paths = [target, realLocation(target)];
+	if (underAny(paths, [scope.agentDir, ...scope.scratch])) return null;
+	if (paths.some(ruleDocument)) return null;
+	if (paths.some((path) => IMAGE_EXTENSIONS.has(extname(path).toLowerCase()))) return null;
+	if (userNamed(given, paths, scope.userText)) return null;
+	return READ_REASON;
+}
+
+export function toolCallReason(
+	toolName: string,
+	input: unknown,
+	cwd: string,
+	home: string = homedir(),
+	scope?: ReadScope,
+): string | null {
 	if (!input || typeof input !== "object") return null;
 	const fields = input as Record<string, unknown>;
 	if (toolName === "lsp_fix") return lspFixReason(fields, cwd);
+	if (scope && LOOKUP_TOOLS.has(toolName)) return readReason(toolName, fields, cwd, { ...scope, home: scope.home ?? home });
 	return editReason(toolName, fields.path, cwd, home);
 }

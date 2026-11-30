@@ -5,7 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { EDIT_REASON, editReason, prepareLaunch, STOP_LINE, toolCallReason } from "./guard.ts";
+import {
+	EDIT_REASON,
+	editReason,
+	prepareLaunch,
+	READ_REASON,
+	type ReadScope,
+	readReason,
+	STOP_LINE,
+	toolCallReason,
+} from "./guard.ts";
 
 // Un repositorio de verdad (con .git) y un directorio de notas fuera de él, en un temporal.
 const root = realpathSync(mkdtempSync(join(tmpdir(), "main-loop-guard-")));
@@ -26,6 +35,22 @@ writeFileSync(join(linked, ".git"), `gitdir: ${join(repo, ".git", "worktrees", "
 // Un repositorio con un espacio en el nombre.
 const spaced = join(root, "spaced repo");
 mkdirSync(join(spaced, ".git"), { recursive: true });
+// Las reglas de agentes del repositorio, su trabajo anterior y una imagen.
+for (const dir of ["pkg", "skills/tool", ".agents/docs", ".agents/artifacts", "docs"]) mkdirSync(join(repo, dir), { recursive: true });
+for (const file of ["AGENTS.md", "CLAUDE.md", "README.md", "pkg/AGENTS.md", "skills/tool/SKILL.md", "skills/tool/ref.ts"]) {
+	writeFileSync(join(repo, file), "x\n");
+}
+for (const file of [".agents/docs/plan.md", ".agents/artifacts/old.md", "docs/design.md", "shot.png"]) writeFileSync(join(repo, file), "x\n");
+// El directorio de pi enlaza docs/ a un repositorio, como ~/.pi/agent. Las notas viven en un directorio temporal propio.
+const agentDir = join(root, "agent");
+mkdirSync(join(agentDir, "git", "src"), { recursive: true });
+writeFileSync(join(agentDir, "settings.json"), "{}\n");
+symlinkSync(join(repo, "docs"), join(agentDir, "docs"));
+const scratch = join(root, "scratch");
+mkdirSync(join(scratch, "work"), { recursive: true });
+writeFileSync(join(scratch, "work", "notes.md"), "x\n");
+symlinkSync(scratch, join(root, "scratch-link"));
+const scope: ReadScope = { agentDir, scratch: [join(root, "scratch-link")] };
 after(() => rmSync(root, { recursive: true, force: true }));
 
 test("rechaza editar o escribir código dentro de un repositorio", () => {
@@ -150,6 +175,93 @@ test("prepareLaunch no toca las demás herramientas ni una entrada rara", () => 
 test("la orden de parar es una frase en inglés", () => {
 	assert.match(STOP_LINE, /^Stop and report any fact that breaks/);
 	assert.equal(STOP_LINE.split(/(?<=\.)\s+/).length, 1);
+});
+
+test("rechaza leer, buscar o listar código y documentos de un repositorio", () => {
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(repo, "README.md") }, root, scope), READ_REASON);
+	assert.equal(readReason("read", { path: "docs/design.md" }, repo, scope), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "App", path: "src" }, repo, scope), READ_REASON);
+	assert.equal(readReason("find", { pattern: "*.ts", path: repo }, root, scope), READ_REASON);
+	assert.equal(readReason("ls", { path: "src" }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(notes, "plan.ts") }, root, scope), READ_REASON);
+});
+
+test("un grep, find o ls sin ruta se juzga por el directorio de la sesión", () => {
+	assert.equal(readReason("grep", { pattern: "App" }, repo, scope), READ_REASON);
+	assert.equal(readReason("find", { pattern: "*.ts", path: "" }, repo, scope), READ_REASON);
+	assert.equal(readReason("ls", {}, repo, scope), READ_REASON);
+	assert.equal(readReason("ls", {}, agentDir, scope), null);
+	assert.equal(readReason("grep", { pattern: "x" }, join(repo, "skills"), scope), null);
+});
+
+test("deja leer las reglas de agentes y las skills de cualquier proyecto", () => {
+	for (const path of ["AGENTS.md", "CLAUDE.md", "pkg/AGENTS.md", "skills/tool/SKILL.md", "skills/tool/ref.ts", ".agents/docs/plan.md"]) {
+		assert.equal(readReason("read", { path }, repo, scope), null, path);
+	}
+	assert.equal(readReason("ls", { path: ".agents" }, repo, scope), null);
+	assert.equal(readReason("grep", { pattern: "x", path: "skills/" }, repo, scope), null);
+	assert.equal(readReason("find", { pattern: "*.md", path: join(repo, ".agents", "docs") }, root, scope), null);
+});
+
+test(".agents/artifacts es trabajo anterior y lo reúne un subagente", () => {
+	assert.equal(readReason("read", { path: ".agents/artifacts/old.md" }, repo, scope), READ_REASON);
+	assert.equal(readReason("ls", { path: ".agents/artifacts" }, repo, scope), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "x", path: join(repo, ".agents", "artifacts") }, root, scope), READ_REASON);
+});
+
+test("deja leer todo el directorio de pi, también a través de sus enlaces", () => {
+	assert.equal(readReason("read", { path: join(agentDir, "settings.json") }, repo, scope), null);
+	assert.equal(readReason("read", { path: join(agentDir, "docs", "design.md") }, repo, scope), null);
+	assert.equal(readReason("grep", { pattern: "x", path: join(agentDir, "git", "src") }, repo, scope), null);
+	assert.equal(readReason("read", { path: "~/settings.json" }, repo, { ...scope, home: agentDir }), null);
+	assert.equal(readReason("read", { path: pathToFileURL(join(agentDir, "settings.json")).href }, repo, scope), null);
+});
+
+test("deja leer las notas del directorio temporal por su ruta escrita y por la real", () => {
+	assert.equal(readReason("read", { path: join(root, "scratch-link", "work", "notes.md") }, repo, scope), null);
+	assert.equal(readReason("read", { path: join(scratch, "work", "notes.md") }, repo, scope), null);
+	assert.equal(readReason("ls", { path: join(scratch, "work") }, repo, scope), null);
+});
+
+test("deja leer una imagen", () => {
+	assert.equal(readReason("read", { path: "shot.png" }, repo, scope), null);
+	assert.equal(readReason("read", { path: "@src/screen.JPG" }, repo, scope), null);
+	for (const ext of ["jpeg", "gif", "webp", "bmp"]) assert.equal(readReason("read", { path: `a.${ext}` }, repo, scope), null, ext);
+	assert.equal(readReason("read", { path: "src/icon.svg" }, repo, scope), READ_REASON);
+});
+
+test("deja leer un fichero que el usuario nombró en su último mensaje", () => {
+	const named = (userText: string) => ({ ...scope, userText });
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, named("Mira src/App.ts, por favor.")), null);
+	assert.equal(readReason("read", { path: join(repo, "src", "App.ts") }, root, named("¿Qué hace App.ts?")), null);
+	assert.equal(readReason("read", { path: "@src/App.ts" }, repo, named("lee `src/App.ts`")), null);
+	assert.equal(readReason("read", { path: ".agents/artifacts/old.md" }, repo, named("Retoma old.md")), null);
+	assert.equal(readReason("ls", { path: "src" }, repo, named("lista src")), null);
+});
+
+test("un nombre parecido o el directorio de la sesión no cuentan como nombrados", () => {
+	const named = (userText: string) => ({ ...scope, userText });
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, named("Mira MyApp.ts")), READ_REASON);
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, named("Mira App.tsx")), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "App" }, repo, named(`Busca en ${repo}, en repo`)), READ_REASON);
+	assert.equal(readReason("ls", { path: "src" }, repo, named("Mira source")), READ_REASON);
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, named("")), READ_REASON);
+});
+
+test("toolCallReason juzga read, grep, find y ls solo con el alcance de lectura", () => {
+	assert.equal(toolCallReason("read", { path: "src/App.ts" }, repo, root, scope), READ_REASON);
+	assert.equal(toolCallReason("grep", { pattern: "x" }, repo, root, scope), READ_REASON);
+	assert.equal(toolCallReason("read", { path: "AGENTS.md" }, repo, root, scope), null);
+	assert.equal(toolCallReason("edit", { path: "src/App.ts" }, repo, root, scope), EDIT_REASON);
+	assert.equal(toolCallReason("bash", { command: "cat src/App.ts" }, repo, root, scope), null);
+	assert.equal(toolCallReason("read", {}, repo, root, scope), null);
+});
+
+test("el aviso de lectura manda a un explorer o un researcher en frases cortas", () => {
+	assert.match(READ_REASON, /`explorer`/);
+	assert.match(READ_REASON, /`researcher`/);
+	for (const sentence of READ_REASON.split(/(?<=\.)\s+/)) assert.ok(sentence.split(/\s+/).length <= 25, sentence);
 });
 
 test("el aviso manda el cambio a un worker en dos frases", () => {

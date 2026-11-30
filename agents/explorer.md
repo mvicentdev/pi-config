@@ -1,6 +1,6 @@
 ---
 name: explorer
-description: Reads code without changing it — locates files and symbols, traces a flow end to end and reports what it found with file and line. Use it to understand code before changing it; it never edits.
+description: Reads code and earlier work without changing it — locates files and symbols, traces a flow end to end, digs through notes, specifications, past sessions and repository history, and reports what it found with file and line. Use it to understand code or earlier work before building on it; it never edits.
 tools: read, bash, grep, find, ls, ext:pi-fff
 skills: false
 disallowed_tools: ffgrep, fffind, lsp_fix

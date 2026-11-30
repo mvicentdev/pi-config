@@ -1,18 +1,15 @@
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { injected } from "../shared/injected.ts";
+
+export { injected };
 
 export const PUBLISH_REASON =
 	"Blocked before publishing: the work changed after the last passing review. A fresh `verifier` subagent must pass the latest change before you push or open a merge request.";
 
 export const GO_REASON =
 	"Blocked before publishing: no message of the user came after the last change. Ask the user for the go, and publish only after the answer.";
-
-// Mensajes con rol user que no escribe el usuario. Orca pega su correo en la terminal con la cabecera «──── From: … (tipo) ────».
-// También se descartan las notificaciones <task-notification> y los mensajes de agente de Paseo.
-const INJECTED = /^\s*(?:──── From: |<task-notification>|<paseo-system\b)/;
-
-export const injected = (text: string) => INJECTED.test(text);
 
 // Un worker que acaba, bien o mal, pudo dejar cambios. Un verifier solo aprueba si acabó bien.
 const FINISHED = new Set(["completed", "steered", "error", "stopped", "aborted"]);

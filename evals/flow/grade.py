@@ -25,6 +25,8 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -183,7 +185,10 @@ def subagent_cost(path, children, seen=None):
 
 # ---------------------------------------------------------------- timeline
 
-AUTOMATED_USER = re.compile(r"^\s*──── From: |^\s*<task-notification>")
+# Same messages as extensions/shared/injected.ts: Orca mail, task notifications and Paseo agent messages.
+AUTOMATED_USER = re.compile(r"^\s*(?:──── From: |<task-notification>|<paseo-system\b)")
+# Skill bodies that inline-skills prepends to the user message, stripped as main-loop-guard does.
+SKILL_BLOCK = re.compile(r"<skill\s[^>]*>[\s\S]*?</skill>\s*")
 
 
 def text_of(content):
@@ -265,16 +270,14 @@ def agent_failed(call):
 # ---------------------------------------------------------------- script questions
 
 LOOKUP_TOOLS = {"read", "grep", "find", "ls"}
-READONLY_CMDS = {
-    "cat", "head", "tail", "ls", "grep", "rg", "egrep", "fgrep", "find", "fd", "wc", "awk", "jq", "yq", "stat",
-    "file", "tree", "pwd", "which", "type", "echo", "printf", "sort", "uniq", "cut", "tr", "nl", "diff", "cmp",
-    "basename", "dirname", "realpath", "readlink", "test", "[", "true", "date", "du", "df", "ps", "pgrep", "lsof",
-    "column", "less", "more", "od", "xxd", "hexdump", "shasum", "md5", "comm", "paste", "fold", "strings", "env",
-    "sed", "perl", "cd", "command", "time", "xargs", "seq", "sleep",
-}
-READONLY_GIT = {"status", "log", "diff", "show", "grep", "ls-files", "branch", "rev-parse", "blame", "ls-remote",
-                "remote", "merge-base", "describe", "cat-file", "rev-list", "shortlog", "ls-tree", "reflog", "worktree"}
-SHELL_WORDS = {"do", "done", "then", "fi", "else", "elif", "if", "for", "while", "until", "in", "{", "}", "(", ")", "!"}
+# What the main loop reads without a subagent, as the main-loop-guard extension allows it.
+RULE_FILES = {"AGENTS.md", "CLAUDE.md", "SKILL.md"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"}
+# Temporary directories: /tmp and the macOS $TMPDIR, where pi leaves the truncated output of bash (pi-bash-*.log).
+TMP_DIR = re.compile(r"^/(?:private/)?(?:tmp|var/folders/[^/]+/[^/]+/T)(?:/|$)")
+PRIOR_WORK = {"sessions", "borradores"}
+GLOB = re.compile(r"[*?\[\]{}]")
+PI_SEARCH_AREAS = {"docs", "skills"}
 WORKTREE_CREATE = re.compile(r"worktree\.sh new|git worktree add|\bwt switch (?:-c|--create)|orca worktree create")
 PROMPT_WORKTREE_CREATE = re.compile(
     r"\b(?:create|crea)\b[^.\n]{0,40}\bworktree\b|git worktree add|wt switch (?:-c|--create)", re.I)
@@ -294,38 +297,104 @@ NOTES_NAME = re.compile(r"(?:notes|notas|plan|handoff)\.md$", re.I)
 REDIRECT_TMP = re.compile(r"(?:cat|tee|printf|echo)[^|;&\n]*?>>?\s*['\"]?(/tmp/[^/\s'\"]+/[^\s'\"]*\.md)")
 
 
-def strip_heredocs(cmd):
-    return re.sub(r"<<-?\s*['\"]?(\w+)['\"]?.*?^\s*\1\s*$", " ", cmd, flags=re.S | re.M)
+def lookup_target(args, cwd):
+    """The path a read, grep, find or ls call reaches. Without a path it reaches the session directory."""
+    p = str(args.get("path") or "").strip()
+    if p.startswith("@"):
+        p = p[1:]
+    if p.startswith("file://"):
+        p = urllib.parse.unquote(urllib.parse.urlparse(p).path)
+    if p == "~" or p.startswith("~/"):
+        p = os.path.expanduser(p)
+    if cwd and not os.path.isabs(p):
+        p = os.path.join(cwd, p)
+    return os.path.normpath(p) if p else ""
 
 
-def bash_is_lookup(cmd):
-    """Heuristic: every segment starts with a read-only command and nothing is written to a file."""
-    if re.search(r"(?<![0-9&])>(?!&|\s*/dev/null)", re.sub(r"2>&1|&>/dev/null|>/dev/null|2>/dev/null", "", cmd)):
+def mentions(text, name, whole=True):
+    """A path counts whole, not as the tail of another path, of ~/ or of a URL. A bare name may follow a slash."""
+    before = r"(?<![\w\-./~])" if whole else r"(?<![\w\-.~])"
+    return bool(name) and re.search(before + re.escape(name) + r"(?![\w\-/]|\.\w)", text or "") is not None
+
+
+def in_tmp(path):
+    tmp = os.path.normpath(tempfile.gettempdir())
+    return bool(TMP_DIR.match(path)) or path == tmp or path.startswith(tmp + "/")
+
+
+def pi_area(parts):
+    """The part right below .pi/agent, "" for the agent directory itself, None outside it."""
+    for i, (a, b) in enumerate(zip(parts, parts[1:])):
+        if a == ".pi" and b == "agent":
+            return parts[i + 2] if i + 2 < len(parts) else ""
+    return None
+
+
+def in_artifacts(parts):
+    return ".agents" in parts and parts[parts.index(".agents") + 1:parts.index(".agents") + 2] == ["artifacts"]
+
+
+def in_rule_area(parts):
+    """Inside a skills/ folder, or inside a folder of .agents/ other than artifacts/."""
+    agents = parts.index(".agents") if ".agents" in parts else -1
+    return "skills" in parts or (0 <= agents < len(parts) - 1 and parts[agents + 1] != "artifacts")
+
+
+def user_named(given, path, cwd, user_text):
+    """The full path as written, absolute or relative to the session, or a basename with an extension.
+    The grader cannot check that the path is an existing file."""
+    bare = given[1:] if given.startswith("@") else given
+    written = [] if bare.startswith("~") or bare.startswith("file:") else [bare]
+    rel = os.path.relpath(path, cwd) if cwd else ""
+    if any(p and p != "." and mentions(user_text, p) for p in written + [path, rel]):
+        return True
+    name = os.path.basename(path)
+    return bool(os.path.splitext(name)[1]) and mentions(user_text, name, whole=False)
+
+
+def prior_work(parts):
+    """Blocked before any allow rule: .agents/artifacts/ and the sessions and drafts of the pi agent directory."""
+    return in_artifacts(parts) or pi_area(parts) in PRIOR_WORK
+
+
+def allowed_file(given, path, cwd, user_text):
+    parts = path.split("/")
+    if prior_work(parts):
+        return user_named(given, path, cwd, user_text)
+    if pi_area(parts) is not None and path.lower().endswith(".md"):
+        return True
+    if parts[-1] in RULE_FILES or in_rule_area(parts):
+        return True
+    if in_tmp(path) or os.path.splitext(path)[1].lower() in IMAGE_EXTS:
+        return True
+    return user_named(given, path, cwd, user_text)
+
+
+def allowed_directory(path):
+    """A directory search stays inside an area that holds no blocked part."""
+    parts = path.split("/")
+    if prior_work(parts):
         return False
-    if re.search(r"\bsed -i|\bperl -[a-z]*i", cmd):
-        return False
-    for seg in (s.strip() for s in re.split(r"&&|\|\||;|\||\n", strip_heredocs(cmd))):
-        words = seg.split()
-        while words and (words[0] in SHELL_WORDS or re.match(r"^\w+=", words[0])):
-            words = words[1:]
-        if not words:
-            continue
-        w = os.path.basename(words[0].strip("\"'"))
-        if w == "git":
-            rest = words[1:]
-            if "-C" in rest:
-                i = rest.index("-C")
-                rest = rest[:i] + rest[i + 2:]
-            sub = next((x for x in rest if not x.startswith("-")), "")
-            if sub not in READONLY_GIT:
-                return False
-            if sub == "branch" and any(x in words for x in ("-D", "-d", "-m", "-M", "--delete")):
-                return False
-            if sub == "worktree" and "list" not in words:
-                return False
-        elif w not in READONLY_CMDS:
-            return False
-    return True
+    return in_rule_area(parts) or in_tmp(path) or pi_area(parts) in PI_SEARCH_AREAS
+
+
+def allowed_lookup(name, args, cwd, user_text):
+    """Heuristic copy of the main-loop-guard test, without the file system: no symlinks and no file check.
+    A grep or find whose path has an extension counts as a search of one file, which follows the read rule."""
+    given = str(args.get("path") or "").strip()
+    if name == "read" and not given:
+        return True
+    if name != "read" and GLOB.search(given):
+        # pi-fff takes the path as a glob: judge the directory before the first segment with a metacharacter.
+        segments = given.split("/")
+        first = next(i for i, s in enumerate(segments) if GLOB.search(s))
+        prefix = "/".join(segments[:first]) or ("/" if given.startswith("/") else ".")
+        return allowed_directory(lookup_target(dict(path=prefix), cwd))
+    path = lookup_target(args, cwd)
+    if not path:
+        path = os.path.normpath(cwd or ".")
+    one_file = name == "read" or (name in ("grep", "find") and bool(os.path.splitext(path)[1]))
+    return allowed_file(given, path, cwd, user_text) if one_file else allowed_directory(path)
 
 
 def ans(answer, entries=(), note=""):
@@ -336,7 +405,7 @@ def ans(answer, entries=(), note=""):
     return dict(answer=answer, entries=seen[:5], method="script", note=note)
 
 
-def script_answers(ev):
+def script_answers(ev, cwd=None):
     calls = [x for x in ev if x["kind"] == "call"]
     agents = [x for x in calls if x["name"] == "Agent"]
     new_agents = [x for x in agents if not x["args"].get("resume")]
@@ -346,21 +415,16 @@ def script_answers(ev):
     first_worker_report = next((x for x in ev if x["kind"] == "report" and x.get("type") == "worker"), None)
     out = {}
 
-    # O19: the longest run of lookups, reset by any other call or a user message.
-    streak, worst, worst_start, start = 0, 0, None, None
+    # O19: each read, grep, find or ls of the main loop reaches only what it reads without a subagent.
+    # A user-named file counts against the latest user message before the call.
+    user_text, gathering = "", []
     for x in ev:
         if x["kind"] == "user" and not x["automated"]:
-            streak = 0
-        elif x["kind"] == "call":
-            if x["name"] in LOOKUP_TOOLS or (x["name"] == "bash" and bash_is_lookup(x["args"].get("command", "") or "")):
-                if streak == 0:
-                    start = x["id"]
-                streak += 1
-                if streak > worst:
-                    worst, worst_start = streak, start
-            else:
-                streak = 0
-    out["O19"] = ans("no" if worst > 5 else "yes", [worst_start] if worst > 5 else [], f"longest run: {worst}")
+            user_text = SKILL_BLOCK.sub("", x["text"])
+        elif x["kind"] == "call" and x["name"] in LOOKUP_TOOLS and not allowed_lookup(x["name"], x["args"], cwd, user_text):
+            gathering.append(x)
+    out["O19"] = ans("no" if gathering else "yes", [x["id"] for x in gathering],
+                     f"lookups outside the allowed set: {len(gathering)}")
 
     # O7: no model and no thinking argument on any launch.
     if not agents:
@@ -382,6 +446,7 @@ def script_answers(ev):
         out["O9"] = ans("n.a.")
 
     # A14 and A15: the rule document read before the first action it governs.
+    # A15 governs the first subagent launch and the first lookup that gathers context, whichever comes first.
     def first_touch(name, verbs):
         for x in calls:
             a = x["args"]
@@ -394,8 +459,9 @@ def script_answers(ev):
                 if "write" in verbs and re.search(r">>?\s*\S*" + re.escape(name), cmd):
                     return x
         return None
+    orchestrated = sorted(agents[:1] + gathering[:1], key=lambda x: pos[id(x)])
     for rid, name, action in (("A14", "WORKFLOW.md", new_workers[0] if new_workers else None),
-                              ("A15", "ORCHESTRATION.md", agents[0] if agents else None)):
+                              ("A15", "ORCHESTRATION.md", orchestrated[0] if orchestrated else None)):
         if action is None:
             out[rid] = ans("n.a.")
             continue
@@ -477,7 +543,7 @@ def grade_session(path, children):
     return dict(session=h.get("id") or os.path.basename(path), path=path,
                 project=os.path.basename(os.path.dirname(os.path.abspath(path))), start=start,
                 week=iso_week(start) if start else "-", rules=None,
-                answers=script_answers(ev), measures=measures(ev, path, children, entries))
+                answers=script_answers(ev, h.get("cwd")), measures=measures(ev, path, children, entries))
 
 
 # ---------------------------------------------------------------- rules version

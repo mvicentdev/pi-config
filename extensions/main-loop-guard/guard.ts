@@ -1,10 +1,13 @@
-import { existsSync, realpathSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, dirname, extname, join, resolve } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const EDIT_REASON =
 	"Blocked before writing: the main loop does not change code or tests in a repository. Hand this change to a `worker` subagent with a complete brief: the goal, the exact paths, what stays untouched and the command that proves it.";
+
+export const READ_REASON =
+	"Blocked before reading: launch an `explorer` for code and earlier work, or a `researcher` for outside sources, with a self-contained prompt. Read directly only AGENTS.md, CLAUDE.md, SKILL.md, files in skills/, files in .agents/ outside artifacts/, and markdown in the pi agent directory outside sessions/ and borradores/. Read also temporary files, images and a file the user named. Search only inside skills/, a folder of .agents/ other than artifacts/, a temporary directory, or the docs/ and skills/ of the pi agent directory.";
 
 export const STOP_LINE = "Stop and report any fact that breaks this plan.";
 
@@ -71,9 +74,145 @@ export function lspFixReason(input: Record<string, unknown>, cwd: string): strin
 	return judge(resolve(base, path));
 }
 
-export function toolCallReason(toolName: string, input: unknown, cwd: string, home: string = homedir()): string | null {
+// Lo que el bucle principal lee sin subagente. agentDir es el directorio de pi (getAgentDir).
+// scratch son los temporales: sus notas y el registro que pi deja al truncar la salida de bash ($TMPDIR/pi-bash-*.log).
+// userText es el último mensaje del usuario. home sustituye a ~ en las pruebas.
+export interface ReadScope {
+	agentDir: string;
+	scratch: string[];
+	userText?: string;
+	home?: string;
+}
+
+export const DEFAULT_SCRATCH = ["/tmp", "/private/tmp", tmpdir()];
+
+// Trabajo anterior dentro del directorio de pi: las sesiones pasadas y los borradores.
+const PRIOR_WORK = ["sessions", "borradores"];
+// Las áreas del directorio de pi donde se busca sin subagente: no guardan nada bloqueado.
+const AGENT_SEARCH_AREAS = ["docs", "skills"];
+
+const LOOKUP_TOOLS = new Set(["read", "grep", "find", "ls"]);
+const RULE_FILES = new Set(["AGENTS.md", "CLAUDE.md", "SKILL.md"]);
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]);
+
+function within(path: string, root: string): boolean {
+	const rel = relative(root, path);
+	return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+// Cada raíz cuenta por su ruta escrita y por su ruta real: ~/.pi/agent enlaza docs/ y AGENTS.md, y /tmp es /private/tmp en macOS.
+function underAny(paths: string[], roots: string[]): boolean {
+	const all = roots.flatMap((root) => [resolve(root), realLocation(resolve(root))]);
+	return paths.some((path) => all.some((root) => within(path, root)));
+}
+
+// .agents/artifacts guarda trabajo anterior y notas: es contexto que reúne un subagente, no una regla.
+function inArtifacts(path: string): boolean {
+	const parts = path.split(sep);
+	const agents = parts.indexOf(".agents");
+	return agents >= 0 && parts[agents + 1] === "artifacts";
+}
+
+// Dentro de una carpeta skills/, o de una carpeta de .agents/ que no es artifacts/.
+function inRuleArea(path: string): boolean {
+	const parts = path.split(sep);
+	const agents = parts.indexOf(".agents");
+	return parts.includes("skills") || (agents >= 0 && agents + 1 < parts.length && parts[agents + 1] !== "artifacts");
+}
+
+function escapeRegExp(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+// Una ruta cuenta entera: no vale como cola de otra ruta, de ~/… ni de una URL. Un nombre suelo sí admite una / delante.
+function mentions(text: string, name: string, whole: boolean): boolean {
+	const before = whole ? "(?<![\\w\\-./~])" : "(?<![\\w\\-.~])";
+	return new RegExp(`${before}${escapeRegExp(name)}(?![\\w\\-/]|\\.\\w)`).test(text);
+}
+
+function isFile(path: string): boolean {
+	try {
+		return statSync(path).isFile();
+	} catch {
+		return false;
+	}
+}
+
+// El usuario nombró un fichero que existe cuando su mensaje cita su ruta completa: la escrita, la absoluta o la relativa a la sesión.
+// También vale su nombre, si lleva extensión. Nunca abre un directorio, ni una ruta escrita con ~ o como URL.
+function userNamed(given: string, target: string, cwd: string, text: string | undefined): boolean {
+	if (!text || !isFile(target)) return false;
+	const bare = given.trim().replace(/^@/, "");
+	const written = bare.startsWith("~") || bare.startsWith("file:") ? [] : [bare];
+	const rel = relative(cwd, target);
+	if ([...written, target, rel].some((path) => path && mentions(text, path, true))) return true;
+	const name = basename(target);
+	return extname(name) !== "" && mentions(text, name, false);
+}
+
+// El trabajo anterior se bloquea antes de cada permiso: .agents/artifacts/ y las sesiones y borradores de pi.
+function priorWork(paths: string[], scope: ReadScope): boolean {
+	return paths.some(inArtifacts) || underAny(paths, PRIOR_WORK.map((dir) => join(scope.agentDir, dir)));
+}
+
+// Un fichero se lee sin subagente si es una regla, una skill, markdown de pi, un temporal, una imagen o lo nombró el usuario.
+// Del trabajo anterior solo se lee el fichero que nombró el usuario.
+function fileAllowed(given: string, target: string, cwd: string, scope: ReadScope): boolean {
+	const paths = [target, realLocation(target)];
+	if (priorWork(paths, scope)) return userNamed(given, target, cwd, scope.userText);
+	if (paths.every((path) => extname(path).toLowerCase() === ".md") && underAny(paths, [scope.agentDir])) return true;
+	if (paths.some((path) => RULE_FILES.has(basename(path)))) return true;
+	if (paths.some(inRuleArea)) return true;
+	if (underAny(paths, scope.scratch)) return true;
+	if (paths.some((path) => IMAGE_EXTENSIONS.has(extname(path).toLowerCase()))) return true;
+	return userNamed(given, target, cwd, scope.userText);
+}
+
+// Un directorio se recorre sin subagente solo si queda dentro de un área que no guarda nada bloqueado.
+// El directorio de pi, .agents y cualquier antepasado de un área bloqueada quedan fuera.
+function directoryAllowed(target: string, scope: ReadScope): boolean {
+	const paths = [target, realLocation(target)];
+	if (priorWork(paths, scope)) return false;
+	if (paths.some(inRuleArea)) return true;
+	return underAny(paths, [...scope.scratch, ...AGENT_SEARCH_AREAS.map((dir) => join(scope.agentDir, dir))]);
+}
+
+const GLOB = /[*?[\]{}]/;
+
+// pi-fff toma la ruta de grep, find y ls como un glob. Cuenta el directorio antes del primer tramo con un comodín.
+function staticPrefix(path: string): string {
+	const segments = path.split("/");
+	const first = segments.findIndex((segment) => GLOB.test(segment));
+	const prefix = segments.slice(0, first).join("/");
+	return prefix || (path.startsWith("/") ? "/" : ".");
+}
+
+export function readReason(toolName: string, input: unknown, cwd: string, scope: ReadScope): string | null {
+	if (!LOOKUP_TOOLS.has(toolName) || !input || typeof input !== "object") return null;
+	const raw = (input as Record<string, unknown>).path;
+	const given = typeof raw === "string" && raw.trim() ? raw : undefined;
+	if (!given && toolName === "read") return null;
+	if (given && toolName !== "read" && GLOB.test(given)) {
+		const prefix = absolute(staticPrefix(given.trim()), cwd, scope.home ?? homedir());
+		return directoryAllowed(prefix, scope) ? null : READ_REASON;
+	}
+	// grep, find y ls sin ruta recorren el directorio de la sesión.
+	const target = absolute(given ?? ".", cwd, scope.home ?? homedir());
+	const file = toolName === "read" || ((toolName === "grep" || toolName === "find") && isFile(target));
+	const allowed = file ? fileAllowed(given ?? "", target, cwd, scope) : directoryAllowed(target, scope);
+	return allowed ? null : READ_REASON;
+}
+
+export function toolCallReason(
+	toolName: string,
+	input: unknown,
+	cwd: string,
+	home: string = homedir(),
+	scope?: ReadScope,
+): string | null {
 	if (!input || typeof input !== "object") return null;
 	const fields = input as Record<string, unknown>;
 	if (toolName === "lsp_fix") return lspFixReason(fields, cwd);
+	if (scope && LOOKUP_TOOLS.has(toolName)) return readReason(toolName, fields, cwd, { ...scope, home: scope.home ?? home });
 	return editReason(toolName, fields.path, cwd, home);
 }

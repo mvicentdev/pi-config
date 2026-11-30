@@ -14,7 +14,7 @@ subagent exists to protect it: it does one bounded task in its own context and h
 - It relays each claim of a report with its scope: what was checked and how. A conclusion wider
   than that scope reaches the user as unverified.
 - A `worker` may edit, and builds every change to code and its tests. The main loop writes none of it.
-- `explorer` reads the code, and `researcher` reads what lives outside it.
+- `explorer` reads the code and the earlier work, and `researcher` reads what lives outside them.
 - The `advisor` tool weighs a decision before a plan commits to it. A `verifier` reviews a written
   change or a claim.
 
@@ -22,10 +22,12 @@ subagent exists to protect it: it does one bounded task in its own context and h
 
 Each file the main loop reads stays in its context for the rest of the conversation.
 
-- Decide or verify inline with one parallel batch of at most three calls.
-- Past that, or past about five sequential lookups, one `explorer` maps it and returns path:line
-  evidence.
+- An `explorer` or a `researcher` gathers the context of the main loop, earlier work included, and
+  returns path:line evidence.
+- The main loop reads only agent rules and skills, `.agents/` outside `artifacts/`, a file the user
+  names, its notes and the output of its checks.
 - A `worker` also does the reading that prepares its write.
+- The `main-loop-guard` extension blocks every other read, grep, find or ls of the main loop.
 
 ## Launch
 

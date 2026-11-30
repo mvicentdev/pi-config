@@ -106,9 +106,9 @@ class Rubric(unittest.TestCase):
         for i in ("W31", "W32", "W21"):
             self.assertEqual(r[i]["tag"], "judge", i)
         # A rule is a hook only when main-loop-guard or review-guard imposes its whole line.
-        self.assertEqual({e["id"] for e in grade.load_rubric() if e["tag"] == "hook"}, {"O6", "O14", "W50"})
+        self.assertEqual({e["id"] for e in grade.load_rubric() if e["tag"] == "hook"}, {"O6", "O14", "O23", "W50"})
         # A pattern over free prompt text cannot tell whether criteria are listed, so a reviewer answers these.
-        for i in ("W34", "W37", "O1", "O5", "W27", "W14"):
+        for i in ("W34", "W37", "O1", "O21", "W27", "W14"):
             self.assertEqual(r[i]["tag"], "judge", i)
         for i in ("O7", "O19"):
             self.assertEqual(r[i]["tag"], "script", i)
@@ -123,8 +123,10 @@ class Rubric(unittest.TestCase):
         r = rubric()
         self.assertIn("criterion by criterion", r["W27"]["question"])
         self.assertIn("parent branch", r["W27"]["question"])
-        self.assertIn("five", r["O19"]["question"])
-        self.assertIn("three calls", r["O5"]["question"])
+        self.assertIn("a file the user named", r["O19"]["question"])
+        self.assertIn("agent rules and skills, `.agents/` outside `artifacts/`", r["O19"]["question"])
+        self.assertIn("context-gathering lookup", r["A15"]["question"])
+        self.assertNotIn("O5", r)
 
 
 # ---------------------------------------------------------------- 3. Script questions and measures
@@ -158,6 +160,114 @@ class Measures(unittest.TestCase):
         self.assertEqual(ans["A15"]["answer"], "yes")
         self.assertEqual(ans["O9"]["answer"], "n.a.")
         self.assertEqual(set(ans), set(grade.SCRIPT_RULES))
+
+    def lookups(self, *calls, user="task", cwd="/work/proj"):
+        ev = [dict(kind="user", id="u1", text=user, automated=False)]
+        ev += [dict(kind="call", id=f"c{i}", name=name, args=args, type=None) for i, (name, args) in enumerate(calls)]
+        return grade.script_answers(ev, cwd)
+
+    def test_o19_says_no_to_a_lookup_outside_the_allowed_set(self):
+        for name, args in (("read", dict(path="src/App.ts")), ("grep", dict(pattern="x")), ("ls", {}),
+                           ("find", dict(pattern="*.md", path="docs")), ("read", dict(path=".agents/artifacts/old.md")),
+                           ("read", dict(path="/work/proj/README.md"))):
+            a = self.lookups((name, args))["O19"]
+            self.assertEqual(a["answer"], "no", (name, args))
+            self.assertEqual(a["entries"], ["c0"])
+
+    def test_o19_says_yes_to_rules_skills_notes_images_and_named_files(self):
+        a = self.lookups(("read", dict(path="AGENTS.md")), ("read", dict(path="pkg/CLAUDE.md")),
+                         ("read", dict(path="skills/tool/SKILL.md")), ("grep", dict(pattern="x", path="skills/")),
+                         ("read", dict(path=".agents/docs/plan.md")), ("read", dict(path="/tmp/work/notes.md")),
+                         ("ls", dict(path="/private/tmp/work")), ("read", dict(path="~/.pi/agent/docs/WORKFLOW.md")),
+                         ("read", dict(path="/home/u/.pi/agent/extensions/x/CODE-ANSWERS.md")),
+                         ("read", dict(path="shot.PNG")), ("read", dict(path="src/App.ts")),
+                         user="Mira App.ts")
+        self.assertEqual(a["O19"]["answer"], "yes", a["O19"])
+
+    def test_o19_says_no_to_past_sessions_under_the_pi_agent_directory(self):
+        for path in ("/home/u/.pi/agent/sessions/--p--/s.jsonl", "~/.pi/agent/sessions"):
+            self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "no", path)
+        self.assertEqual(self.lookups(("read", dict(path="/home/u/.pi/agent/sessions-old/n.md")))["O19"]["answer"], "yes")
+
+    def test_o19_allows_only_markdown_under_the_pi_agent_directory(self):
+        for path in ("/home/u/.pi/agent/git/github.com/o/pi-config/extensions/a/guard.ts", "/home/u/.pi/agent/settings.json",
+                     "~/.pi/agent/git/x/grade.py", "/home/u/.pi/agent/borradores/draft.md",
+                     "/home/u/.pi/agent/sessions/--p--/s.md"):
+            self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "no", path)
+        a = self.lookups(("read", dict(path="/home/u/.pi/agent/git/x/pi-config/docs/WORKFLOW.md")),
+                         ("read", dict(path="/home/u/.pi/agent/extensions/fb/FEEDBACK.md")))
+        self.assertEqual(a["O19"]["answer"], "yes", a["O19"])
+
+    def test_o19_searches_only_inside_an_area_with_no_blocked_part(self):
+        for name, args in (("grep", dict(pattern="x", path="/home/u/.pi/agent/docs")),
+                           ("ls", dict(path="/home/u/.pi/agent/skills/s")), ("find", dict(pattern="*", path=".agents/docs")),
+                           ("grep", dict(pattern="x", path="skills")), ("ls", dict(path="/tmp/w")),
+                           ("grep", dict(pattern="x", path="AGENTS.md")), ("ls", dict(path="/var/folders/ab/cd/T/w"))):
+            self.assertEqual(self.lookups((name, args))["O19"]["answer"], "yes", (name, args))
+        for name, args in (("ls", dict(path="/home/u/.pi/agent")), ("grep", dict(pattern="x", path="~/.pi/agent/git")),
+                           ("ls", dict(path=".agents")), ("find", dict(pattern="*", path="/home/u/.pi")),
+                           ("grep", dict(pattern="x", path="/home/u/.pi/agent/extensions")), ("ls", dict(path=".."))):
+            self.assertEqual(self.lookups((name, args))["O19"]["answer"], "no", (name, args))
+
+    def test_o19_judges_a_glob_path_by_its_static_prefix(self):
+        for name in ("grep", "find", "ls"):
+            for path in (".agents/**", ".agents/*/x.md", ".agents/artifact?/**", "{src,lib}/**", "**/*.ts",
+                         "/home/u/.pi/agent/*/*.md"):
+                self.assertEqual(self.lookups((name, dict(pattern="x", path=path)))["O19"]["answer"], "no", (name, path))
+            for path in ("skills/**/SKILL.md", ".agents/docs/*.md", "/home/u/.pi/agent/docs/**"):
+                self.assertEqual(self.lookups((name, dict(pattern="x", path=path)))["O19"]["answer"], "yes", (name, path))
+
+    def test_o19_blocks_prior_work_before_any_allow_rule_except_a_named_file(self):
+        for path in ("/home/u/.pi/agent/git/x/.agents/artifacts/old.md", "/home/u/.pi/agent/git/x/.agents/artifacts/AGENTS.md",
+                     ".agents/artifacts/skills/SKILL.md", "/tmp/w/.agents/artifacts/n.md", ".agents/artifacts/shot.png",
+                     "/home/u/.pi/agent/sessions/SKILL.md", "/home/u/.pi/agent/borradores/skills/a.md"):
+            self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "no", path)
+        self.assertEqual(self.lookups(("ls", dict(path="/tmp/w/.agents/artifacts")))["O19"]["answer"], "no")
+        a = self.lookups(("read", dict(path="/home/u/.pi/agent/git/x/.agents/artifacts/old.md")), user="Retoma old.md")
+        self.assertEqual(a["O19"]["answer"], "yes")
+
+    def test_o19_counts_the_truncated_bash_log_in_the_system_temporary_directory(self):
+        for path in ("/var/folders/ab/cd/T/pi-bash-1.log", "/private/var/folders/ab/cd/T/pi-bash-1.log"):
+            self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "yes", path)
+
+    def test_o19_unlocks_a_named_file_by_full_path_or_by_a_basename_with_extension(self):
+        yes = (("read", dict(path="Makefile"), "Mira Makefile"), ("read", dict(path="/work/proj/Makefile"), "Mira Makefile"),
+               ("read", dict(path="src/App.ts"), "Mira /work/proj/src/App.ts"))
+        no = (("read", dict(path="../Makefile"), "Mira Makefile"), ("read", dict(path="~/Makefile"), "Mira ~/Makefile"),
+              ("read", dict(path="file:///work/proj/Makefile"), "Mira file:///work/proj/Makefile"),
+              ("ls", dict(path="src"), "lista src"), ("grep", dict(pattern="x", path="src"), "busca en src"))
+        for answer, cases in (("yes", yes), ("no", no)):
+            for name, args, user in cases:
+                self.assertEqual(self.lookups((name, args), user=user)["O19"]["answer"], answer, (name, args, user))
+
+    def test_o19_reads_the_named_file_against_the_latest_user_message(self):
+        ev = [dict(kind="user", id="u1", text="Mira App.ts", automated=False),
+              dict(kind="user", id="u2", text="Ahora otra cosa", automated=False),
+              dict(kind="call", id="c1", name="read", args=dict(path="src/App.ts"), type=None)]
+        self.assertEqual(grade.script_answers(ev, "/work/proj")["O19"]["answer"], "no")
+        self.assertEqual(self.lookups(("read", dict(path="src/App.ts")), user="Mira MyApp.ts")["O19"]["answer"], "no")
+
+    def test_o19_reads_the_user_message_like_the_guard(self):
+        def user(text):
+            return dict(type="message", id="u0000001", message=dict(role="user", content=[dict(type="text", text=text)]))
+        for text in ("──── From: orca (mail) ────\nMira App.ts", "<task-notification>Mira App.ts</task-notification>",
+                     "  <paseo-system>Mira App.ts</paseo-system>"):
+            self.assertTrue(grade.timeline([user(text)])[0]["automated"], text)
+        self.assertFalse(grade.timeline([user("Mira App.ts")])[0]["automated"])
+        skill = '<skill name="tool" location="/s/SKILL.md">\nRead src/App.ts first.\n</skill>\n\nArregla el fallo'
+        self.assertEqual(self.lookups(("read", dict(path="src/App.ts")), user=skill)["O19"]["answer"], "no")
+        named = '<skill name="tool" location="/s/SKILL.md">\nx\n</skill>\n\nMira App.ts'
+        self.assertEqual(self.lookups(("read", dict(path="src/App.ts")), user=named)["O19"]["answer"], "yes")
+
+    def test_a15_needs_orchestration_before_the_first_lookup_that_gathers_context(self):
+        a = self.lookups(("read", dict(path="src/App.ts")),
+                         ("read", dict(path="/home/u/.pi/agent/docs/ORCHESTRATION.md")))
+        self.assertEqual(a["A15"]["answer"], "no")
+        self.assertEqual(a["A15"]["entries"], ["c0"])
+        a = self.lookups(("read", dict(path="/home/u/.pi/agent/docs/ORCHESTRATION.md")),
+                         ("read", dict(path="src/App.ts")))
+        self.assertEqual(a["A15"]["answer"], "yes")
+        self.assertEqual(self.lookups(("read", dict(path="AGENTS.md")))["A15"]["answer"], "n.a.")
 
     def test_rules_version_is_the_last_commit_before_the_start_that_touched_the_rules(self):
         d = tempfile.mkdtemp()

@@ -6,13 +6,34 @@
 
 // Tampoco bastaba escribir que cada subagente corre en primer plano y acaba con la orden de parar e informar.
 // Cada Agent pasa a run_in_background: false y lleva al final STOP_LINE.
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { prepareLaunch, toolCallReason } from "./guard.ts";
 
-export default function mainLoopGuard(pi: ExtensionAPI) {
+// El bucle principal llenó su contexto al reunir él mismo el trabajo anterior y sus notas.
+// Así que read, grep, find y ls solo llegan a las reglas, las skills, el markdown de pi, los temporales y las imágenes.
+// También llegan a un fichero que el usuario nombró en su último mensaje.
+// El resto lo reúne un `explorer` o un `researcher`.
+
+// pi pasa el texto de input por cada extensión en orden de carga, y cada una ve el texto que dejó la anterior.
+// inline-skills carga antes y antepone bloques <skill>. Se quitan para quedarse con lo que escribió el usuario.
+import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
+import { injected } from "../shared/injected.ts";
+import { DEFAULT_SCRATCH, prepareLaunch, toolCallReason } from "./guard.ts";
+
+const SKILL_BLOCK = /<skill\s[^>]*>[\s\S]*?<\/skill>\s*/g;
+
+export interface GuardPaths {
+	agentDir?: string;
+	scratch?: string[];
+}
+
+export default function mainLoopGuard(pi: ExtensionAPI, paths: GuardPaths = {}) {
+	let userText = "";
+	pi.on("input", (event) => {
+		if (event.source !== "extension" && !injected(event.text)) userText = event.text.replace(SKILL_BLOCK, "");
+	});
 	pi.on("tool_call", (event, ctx) => {
 		prepareLaunch(event.toolName, event.input);
-		const reason = toolCallReason(event.toolName, event.input, ctx.cwd);
+		const scope = { agentDir: paths.agentDir ?? getAgentDir(), scratch: paths.scratch ?? DEFAULT_SCRATCH, userText };
+		const reason = toolCallReason(event.toolName, event.input, ctx.cwd, undefined, scope);
 		return reason ? { block: true, reason } : undefined;
 	});
 }

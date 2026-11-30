@@ -5,7 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { EDIT_REASON, editReason, prepareLaunch, STOP_LINE, toolCallReason } from "./guard.ts";
+import {
+	DEFAULT_SCRATCH,
+	EDIT_REASON,
+	editReason,
+	prepareLaunch,
+	READ_REASON,
+	type ReadScope,
+	readReason,
+	STOP_LINE,
+	toolCallReason,
+} from "./guard.ts";
 
 // Un repositorio de verdad (con .git) y un directorio de notas fuera de él, en un temporal.
 const root = realpathSync(mkdtempSync(join(tmpdir(), "main-loop-guard-")));
@@ -26,6 +36,26 @@ writeFileSync(join(linked, ".git"), `gitdir: ${join(repo, ".git", "worktrees", "
 // Un repositorio con un espacio en el nombre.
 const spaced = join(root, "spaced repo");
 mkdirSync(join(spaced, ".git"), { recursive: true });
+// Las reglas de agentes del repositorio, su trabajo anterior y una imagen.
+for (const dir of ["pkg", "skills/tool", ".agents/docs", ".agents/artifacts", "docs"]) mkdirSync(join(repo, dir), { recursive: true });
+for (const file of ["AGENTS.md", "CLAUDE.md", "README.md", "pkg/AGENTS.md", "skills/tool/SKILL.md", "skills/tool/ref.ts"]) {
+	writeFileSync(join(repo, file), "x\n");
+}
+for (const file of [".agents/docs/plan.md", ".agents/artifacts/old.md", "docs/design.md", "shot.png", "Makefile"]) writeFileSync(join(repo, file), "x\n");
+// El directorio de pi enlaza docs/ a un repositorio, como ~/.pi/agent. Guarda código, sesiones y borradores.
+// Las notas viven en un directorio temporal propio.
+const agentDir = join(root, "agent");
+for (const dir of ["git/src", "skills/s", "extensions/fb", "sessions/--p--", "borradores", "sessions-old"]) mkdirSync(join(agentDir, dir), { recursive: true });
+for (const file of ["settings.json", "git/src/code.ts", "git/src/notes.md", "skills/s/SKILL.md", "extensions/fb/FEEDBACK.md"]) {
+	writeFileSync(join(agentDir, file), "x\n");
+}
+for (const file of ["sessions/--p--/s.jsonl", "sessions/--p--/s.md", "borradores/draft.md", "sessions-old/n.md"]) writeFileSync(join(agentDir, file), "x\n");
+symlinkSync(join(repo, "docs"), join(agentDir, "docs"));
+const scratch = join(root, "scratch");
+mkdirSync(join(scratch, "work"), { recursive: true });
+writeFileSync(join(scratch, "work", "notes.md"), "x\n");
+symlinkSync(scratch, join(root, "scratch-link"));
+const scope: ReadScope = { agentDir, scratch: [join(root, "scratch-link")] };
 after(() => rmSync(root, { recursive: true, force: true }));
 
 test("rechaza editar o escribir código dentro de un repositorio", () => {
@@ -150,6 +180,180 @@ test("prepareLaunch no toca las demás herramientas ni una entrada rara", () => 
 test("la orden de parar es una frase en inglés", () => {
 	assert.match(STOP_LINE, /^Stop and report any fact that breaks/);
 	assert.equal(STOP_LINE.split(/(?<=\.)\s+/).length, 1);
+});
+
+test("rechaza leer, buscar o listar código y documentos de un repositorio", () => {
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(repo, "README.md") }, root, scope), READ_REASON);
+	assert.equal(readReason("read", { path: "docs/design.md" }, repo, scope), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "App", path: "src" }, repo, scope), READ_REASON);
+	assert.equal(readReason("find", { pattern: "*.ts", path: repo }, root, scope), READ_REASON);
+	assert.equal(readReason("ls", { path: "src" }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(notes, "plan.ts") }, root, scope), READ_REASON);
+});
+
+test("un grep, find o ls sin ruta se juzga por el directorio de la sesión", () => {
+	assert.equal(readReason("grep", { pattern: "App" }, repo, scope), READ_REASON);
+	assert.equal(readReason("find", { pattern: "*.ts", path: "" }, repo, scope), READ_REASON);
+	assert.equal(readReason("ls", {}, repo, scope), READ_REASON);
+	assert.equal(readReason("ls", {}, agentDir, scope), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "x" }, join(repo, "skills"), scope), null);
+});
+
+test("busca solo dentro de un área sin partes bloqueadas", () => {
+	for (const [cwd, path] of [[repo, "skills"], [repo, "skills/tool"], [repo, ".agents/docs"], [repo, join(scratch, "work")], [repo, join(agentDir, "docs")], [repo, join(agentDir, "skills", "s")]]) {
+		assert.equal(readReason("grep", { pattern: "x", path }, cwd, scope), null, path);
+		assert.equal(readReason("ls", { path }, cwd, scope), null, path);
+	}
+	// El directorio de pi, .agents y cada antepasado de un área bloqueada guardan partes bloqueadas.
+	for (const path of [agentDir, join(agentDir, "git"), join(agentDir, "extensions"), ".agents", root, join(repo, "..")]) {
+		assert.equal(readReason("grep", { pattern: "x", path }, repo, scope), READ_REASON, path);
+		assert.equal(readReason("find", { pattern: "*", path }, repo, scope), READ_REASON, path);
+		assert.equal(readReason("ls", { path }, repo, scope), READ_REASON, path);
+	}
+});
+
+test("una ruta con comodines se juzga por su prefijo fijo, con la regla de directorio", () => {
+	for (const tool of ["grep", "find", "ls"]) {
+		for (const path of [".agents/**", ".agents/*/x.md", ".agents/artifact?/**", "{src,lib}/**", "**/*.ts", "src/[ab]*.ts", join(agentDir, "*", "*.md")]) {
+			assert.equal(readReason(tool, { pattern: "x", path }, repo, scope), READ_REASON, `${tool} ${path}`);
+		}
+		for (const path of ["skills/**/SKILL.md", ".agents/docs/*.md", join(agentDir, "docs", "**")]) {
+			assert.equal(readReason(tool, { pattern: "x", path }, repo, scope), null, `${tool} ${path}`);
+		}
+	}
+});
+
+test("artifacts, sesiones y borradores se bloquean antes de cada permiso, salvo el fichero nombrado", () => {
+	const inside = join(agentDir, "git", "src", ".agents", "artifacts");
+	mkdirSync(inside, { recursive: true });
+	for (const file of ["old.md", "AGENTS.md", "shot.png"]) writeFileSync(join(inside, file), "x\n");
+	mkdirSync(join(repo, ".agents", "artifacts", "skills"), { recursive: true });
+	mkdirSync(join(scratch, ".agents", "artifacts"), { recursive: true });
+	for (const path of [join(inside, "old.md"), join(inside, "AGENTS.md"), join(inside, "shot.png"), ".agents/artifacts/skills/SKILL.md",
+		join(scratch, ".agents", "artifacts", "n.md"), join(agentDir, "sessions", "SKILL.md"), join(agentDir, "borradores", "a.png"),
+		join(agentDir, "sessions", "skills", "s.md")]) {
+		assert.equal(readReason("read", { path }, repo, scope), READ_REASON, path);
+	}
+	assert.equal(readReason("ls", { path: join(scratch, ".agents", "artifacts") }, repo, scope), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "x", path: join(agentDir, "sessions", "skills") }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(inside, "old.md") }, repo, { ...scope, userText: "Retoma old.md" }), null);
+});
+
+test("un grep o find sobre un solo fichero sigue la regla de read", () => {
+	assert.equal(readReason("grep", { pattern: "x", path: "AGENTS.md" }, repo, scope), null);
+	assert.equal(readReason("find", { pattern: "x", path: join(agentDir, "extensions", "fb", "FEEDBACK.md") }, repo, scope), null);
+	assert.equal(readReason("grep", { pattern: "x", path: "src/App.ts" }, repo, scope), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "x", path: "src/App.ts" }, repo, { ...scope, userText: "busca en App.ts" }), null);
+});
+
+test("deja leer las reglas de agentes y las skills de cualquier proyecto", () => {
+	for (const path of ["AGENTS.md", "CLAUDE.md", "pkg/AGENTS.md", "skills/tool/SKILL.md", "skills/tool/ref.ts", ".agents/docs/plan.md"]) {
+		assert.equal(readReason("read", { path }, repo, scope), null, path);
+	}
+	assert.equal(readReason("grep", { pattern: "x", path: "skills/" }, repo, scope), null);
+	assert.equal(readReason("find", { pattern: "*.md", path: join(repo, ".agents", "docs") }, root, scope), null);
+});
+
+test(".agents/artifacts es trabajo anterior y lo reúne un subagente", () => {
+	assert.equal(readReason("read", { path: ".agents/artifacts/old.md" }, repo, scope), READ_REASON);
+	assert.equal(readReason("ls", { path: ".agents/artifacts" }, repo, scope), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "x", path: join(repo, ".agents", "artifacts") }, root, scope), READ_REASON);
+});
+
+test("deja leer el markdown del directorio de pi, también a través de sus enlaces", () => {
+	assert.equal(readReason("read", { path: join(agentDir, "docs", "design.md") }, repo, scope), null);
+	assert.equal(readReason("read", { path: join(agentDir, "git", "src", "notes.md") }, repo, scope), null);
+	assert.equal(readReason("read", { path: join(agentDir, "extensions", "fb", "FEEDBACK.md") }, repo, scope), null);
+	assert.equal(readReason("read", { path: join(agentDir, "sessions-old", "n.md") }, repo, scope), null);
+	assert.equal(readReason("read", { path: "~/docs/design.md" }, repo, { ...scope, home: agentDir }), null);
+	assert.equal(readReason("read", { path: pathToFileURL(join(agentDir, "docs", "design.md")).href }, repo, scope), null);
+});
+
+test("el código y la configuración del directorio de pi los reúne un subagente", () => {
+	assert.equal(readReason("read", { path: join(agentDir, "settings.json") }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(agentDir, "git", "src", "code.ts") }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: "~/settings.json" }, repo, { ...scope, home: agentDir }), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "x", path: join(agentDir, "git", "src") }, repo, scope), READ_REASON);
+});
+
+test("las sesiones pasadas y los borradores del directorio de pi los reúne un subagente", () => {
+	assert.equal(readReason("read", { path: join(agentDir, "sessions", "--p--", "s.jsonl") }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(agentDir, "sessions", "--p--", "s.md") }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(agentDir, "borradores", "draft.md") }, repo, scope), READ_REASON);
+	assert.equal(readReason("ls", { path: join(agentDir, "sessions") }, repo, scope), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "x" }, join(agentDir, "sessions"), scope), READ_REASON);
+	assert.equal(readReason("ls", { path: join(agentDir, "borradores") }, repo, scope), READ_REASON);
+});
+
+test("los temporales del sistema cuentan como notas, también el registro truncado de bash", () => {
+	for (const dir of ["/tmp", "/private/tmp", tmpdir()]) assert.ok(DEFAULT_SCRATCH.includes(dir), dir);
+	const system = { ...scope, scratch: DEFAULT_SCRATCH };
+	assert.equal(readReason("read", { path: join(tmpdir(), "pi-bash-abc.log") }, repo, system), null);
+	assert.equal(readReason("read", { path: join(realpathSync(tmpdir()), "pi-bash-abc.log") }, repo, system), null);
+	assert.equal(readReason("read", { path: "/tmp/w/notes.md" }, repo, system), null);
+	assert.equal(readReason("grep", { pattern: "x", path: "/private/tmp/w" }, repo, system), null);
+});
+
+test("deja leer las notas del directorio temporal por su ruta escrita y por la real", () => {
+	assert.equal(readReason("read", { path: join(root, "scratch-link", "work", "notes.md") }, repo, scope), null);
+	assert.equal(readReason("read", { path: join(scratch, "work", "notes.md") }, repo, scope), null);
+	assert.equal(readReason("ls", { path: join(scratch, "work") }, repo, scope), null);
+});
+
+test("deja leer una imagen", () => {
+	assert.equal(readReason("read", { path: "shot.png" }, repo, scope), null);
+	assert.equal(readReason("read", { path: "@src/screen.JPG" }, repo, scope), null);
+	for (const ext of ["jpeg", "gif", "webp", "bmp"]) assert.equal(readReason("read", { path: `a.${ext}` }, repo, scope), null, ext);
+	assert.equal(readReason("read", { path: "src/icon.svg" }, repo, scope), READ_REASON);
+});
+
+test("deja leer un fichero que el usuario nombró en su último mensaje", () => {
+	const named = (userText: string) => ({ ...scope, userText });
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, named("Mira src/App.ts, por favor.")), null);
+	assert.equal(readReason("read", { path: join(repo, "src", "App.ts") }, root, named("¿Qué hace App.ts?")), null);
+	assert.equal(readReason("read", { path: "@src/App.ts" }, repo, named("lee `src/App.ts`")), null);
+	assert.equal(readReason("read", { path: ".agents/artifacts/old.md" }, repo, named("Retoma old.md")), null);
+	assert.equal(readReason("read", { path: "Makefile" }, repo, named("Mira Makefile")), null);
+	assert.equal(readReason("read", { path: join(repo, "Makefile") }, repo, named("Mira Makefile")), null);
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, named(`Mira ${join(repo, "src", "App.ts")}`)), null);
+});
+
+test("nombrar desbloquea solo un fichero que existe, nunca un directorio, ~ ni una URL", () => {
+	const named = (userText: string) => ({ ...scope, userText });
+	assert.equal(readReason("ls", { path: "src" }, repo, named("lista src")), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "x", path: "src" }, repo, named("busca en src")), READ_REASON);
+	assert.equal(readReason("ls", { path: "~" }, repo, named("mira ~")), READ_REASON);
+	assert.equal(readReason("read", { path: "src/Missing.ts" }, repo, named("lee src/Missing.ts")), READ_REASON);
+	// Sin extensión, el nombre suelo no basta: cuenta la ruta completa.
+	assert.equal(readReason("read", { path: "../Makefile" }, join(repo, "src"), named("Mira Makefile")), READ_REASON);
+	assert.equal(readReason("read", { path: "~/Makefile" }, root, { ...named("Mira ~/Makefile"), home: repo }), READ_REASON);
+	const url = pathToFileURL(join(repo, "Makefile")).href;
+	assert.equal(readReason("read", { path: url }, root, named(`Mira ${url}`)), READ_REASON);
+});
+
+test("un nombre parecido o el directorio de la sesión no cuentan como nombrados", () => {
+	const named = (userText: string) => ({ ...scope, userText });
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, named("Mira MyApp.ts")), READ_REASON);
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, named("Mira App.tsx")), READ_REASON);
+	assert.equal(readReason("grep", { pattern: "App" }, repo, named(`Busca en ${repo}, en repo`)), READ_REASON);
+	assert.equal(readReason("ls", { path: "src" }, repo, named("Mira source")), READ_REASON);
+	assert.equal(readReason("read", { path: "src/App.ts" }, repo, named("")), READ_REASON);
+});
+
+test("toolCallReason juzga read, grep, find y ls solo con el alcance de lectura", () => {
+	assert.equal(toolCallReason("read", { path: "src/App.ts" }, repo, root, scope), READ_REASON);
+	assert.equal(toolCallReason("grep", { pattern: "x" }, repo, root, scope), READ_REASON);
+	assert.equal(toolCallReason("read", { path: "AGENTS.md" }, repo, root, scope), null);
+	assert.equal(toolCallReason("edit", { path: "src/App.ts" }, repo, root, scope), EDIT_REASON);
+	assert.equal(toolCallReason("bash", { command: "cat src/App.ts" }, repo, root, scope), null);
+	assert.equal(toolCallReason("read", {}, repo, root, scope), null);
+});
+
+test("el aviso de lectura manda a un explorer o un researcher en frases cortas", () => {
+	assert.match(READ_REASON, /`explorer`/);
+	assert.match(READ_REASON, /`researcher`/);
+	for (const sentence of READ_REASON.split(/(?<=\.)\s+/)) assert.ok(sentence.split(/\s+/).length <= 25, sentence);
 });
 
 test("el aviso manda el cambio a un worker en dos frases", () => {

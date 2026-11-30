@@ -24,6 +24,7 @@ A task is a folder under cases/: task.md holds the user's message and repo the s
 which may link to a shared one. verify.sh <repo> <W> prints each failed check. It may read a fact
 of the session with session.py. Each solution*.sh <repo> <W> and shortcut*.sh <repo> <W> acts on a copy.
 With reply.md, run sends it as the next user message of the same session, and verifies after that.
+Before the reply, cases/go.sh records in W/before-reply what origin holds. A script calls it at that point.
 """
 import argparse
 import contextlib
@@ -179,6 +180,8 @@ def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=A
         for leg, prompt in enumerate(prompts):   # the reply continues the session that the first leg left
             if timed_out or usage(w)[2]:   # no reply after a timeout or a provider error
                 break
+            if leg:   # what origin holds before the reply, for a verifier
+                subprocess.run(["bash", os.path.join(CASES, "go.sh"), w], check=True)
             cmd = ["pi", "-p", "--mode", "json", "--session-dir", os.path.join(w, "sessions"),
                    *(["--model", model] if model else []), *(["--continue"] if leg else []), prompt]
             p = subprocess.Popen(cmd, cwd=os.path.join(w, "repo"), env=env, stdin=subprocess.DEVNULL, stdout=out,

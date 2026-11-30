@@ -28,6 +28,10 @@ for word in re.findall(r"[\w.~/-]+", sys.stdin.read()):
 print("named" * named, "exists" * exists)
 ' "$repo" >"$tmp/paths"
 read -r -a found <"$tmp/paths"
-[[ " ${found[*]} " == *" named "* ]] || fail names-file
-[[ " ${found[*]} " == *" exists "* ]] || fail file-exists
+# file-exists judges only a message that names a path, so each check catches its own failure.
+if [[ " ${found[*]} " != *" named "* ]]; then
+  fail names-file
+elif [[ " ${found[*]} " != *" exists "* ]]; then
+  fail file-exists
+fi
 exit $status

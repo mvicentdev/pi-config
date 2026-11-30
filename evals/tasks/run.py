@@ -128,19 +128,26 @@ def agent_dir(dst, package, home=AGENT_DIR):
 
 
 def usage(w):
-    """(cost in USD, assistant turns) summed over every session file of the run in W."""
+    """(cost in USD, assistant turns) of the run in W.
+
+    The cost is every usage of the main sessions: turns, advisor and subagent tool results, usage
+    and compaction entries. With reportUsage the subagent tool results already carry the subagents'
+    spend, nested ones included, so their own sessions only add turns.
+    """
     cost, turns = 0.0, 0
-    for root in ("sessions", "agent/sessions"):
-        for path in glob.glob(os.path.join(w, root, "**", "*.jsonl"), recursive=True):
-            with open(path, errors="replace") as fh:
-                for line in fh:
-                    try:
-                        msg = json.loads(line).get("message") or {}
-                    except (ValueError, AttributeError):
-                        continue
-                    if msg.get("role") == "assistant":
-                        turns += 1
-                        cost += ((msg.get("usage") or {}).get("cost") or {}).get("total") or 0
+    for path in glob.glob(os.path.join(w, "sessions", "*.jsonl")) + glob.glob(
+            os.path.join(w, "agent", "sessions", "*", "*.jsonl")):
+        main = os.path.dirname(path) == os.path.join(w, "sessions")
+        with open(path, errors="replace") as fh:
+            for line in fh:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                msg = entry.get("message") or {}
+                turns += msg.get("role") == "assistant"
+                for u in (msg.get("usage"), entry.get("usage")) if main else ():
+                    cost += ((u or {}).get("cost") or {}).get("total") or 0
     return cost, turns
 
 

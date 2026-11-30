@@ -100,13 +100,26 @@ class Check(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
 
-ASSISTANT = '{"type":"message","message":{"role":"assistant","usage":{"cost":{"total":%s}}}}\n'
+# Entry shapes as pi writes them. The first two are copied from a real run, trimmed.
+ASSISTANT = ('{"type":"message","message":{"role":"assistant","provider":"anthropic","model":"claude-fable-5-2",'
+             '"usage":{"input":4,"output":504,"cacheRead":0,"cacheWrite":14872,"totalTokens":15380,"cost":'
+             '{"input":3.2e-05,"output":0.02016,"cacheRead":0,"cacheWrite":0.237952,"total":%s}},"stopReason":"toolUse"}}\n')
+# A subagent's spend, reported to the parent session because subagents.json sets reportUsage.
+AGENT_RESULT = ('{"type":"message","message":{"role":"toolResult","toolName":"Agent","details":{"cost":%s,'
+                '"status":"completed"},"usage":{"input":16,"output":3762,"cacheRead":51522,"cacheWrite":8453,'
+                '"totalTokens":63753,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":%s}},'
+                '"isError":false}}\n')
+# From extensions/advisor/index.ts and pi's session-manager.js appendUsage and appendCompaction.
+ADVISOR_RESULT = ('{"type":"message","message":{"role":"toolResult","toolName":"advisor",'
+                  '"usage":{"input":9,"output":700,"cost":{"total":%s}},"isError":false}}\n')
+USAGE_ENTRY = '{"type":"usage","kind":"cache_warm","provider":"anthropic","usage":{"input":3,"cost":{"total":%s}}}\n'
+COMPACTION = '{"type":"compaction","summary":"...","tokensBefore":90000,"usage":{"input":90000,"cost":{"total":%s}}}\n'
 USER = '{"type":"message","message":{"role":"user","content":"hola"}}\n'
 
 FAKE_PI = """#!/usr/bin/env bash
 while [ $# -gt 1 ]; do [ "$1" = --session-dir ] && sd=$2; shift; done
 mkdir -p "$sd" "$PI_CODING_AGENT_DIR/sessions/--sub--"
-printf '%s' '""" + ASSISTANT % 0.25 + USER + """' >"$sd/main.jsonl"
+printf '%s' '""" + ASSISTANT % 0.25 + USER + AGENT_RESULT % (0.5, 0.5) + """' >"$sd/main.jsonl"
 printf '%s' '""" + ASSISTANT % 0.5 + """' >"$PI_CODING_AGENT_DIR/sessions/--sub--/sub.jsonl"
 env >"$FAKE_LOG/env"
 pwd >"$FAKE_LOG/cwd"
@@ -162,13 +175,15 @@ class Mirror(unittest.TestCase):
 
 
 class Usage(unittest.TestCase):
-    def test_cost_and_turns_sum_over_every_session_of_the_run(self):
+    def test_cost_counts_every_usage_of_the_main_session_once_and_turns_every_session(self):
         w = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, w)
-        put(os.path.join(w, "sessions", "main.jsonl"), ASSISTANT % 0.1 + USER + ASSISTANT % 0.2)
+        put(os.path.join(w, "sessions", "main.jsonl"),
+            ASSISTANT % 0.1 + USER + AGENT_RESULT % (0.05, 0.05) + ADVISOR_RESULT % 0.02 + USAGE_ENTRY % 0.004
+            + COMPACTION % 0.001 + ASSISTANT % 0.2)
         put(os.path.join(w, "agent", "sessions", "--w--", "sub.jsonl"), ASSISTANT % 0.05 + "not json\n")
         cost, turns = run.usage(w)
-        self.assertAlmostEqual(cost, 0.35)
+        self.assertAlmostEqual(cost, 0.375)
         self.assertEqual(turns, 3)
 
 

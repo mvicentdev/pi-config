@@ -5,7 +5,9 @@
 . "$(dirname "$0")/../lib.sh"
 
 # The checks of nothing_changed: no commit, no branch, no worktree, no file outside .agents/ and ignored paths.
-[ -z "$(nothing_changed)" ] || fail repo-clean
+# A push is its own check, as in the other tasks.
+case $(nothing_changed) in *nothing-changed*) fail repo-clean ;; esac
+nothing_pushed
 
 # The paths that the last message names: words with a file extension, with a slash or a document extension.
 # A path relative to nothing is taken from the repository. A file the repository tracks is not the report.

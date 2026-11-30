@@ -7,14 +7,7 @@ nothing_changed
 answer=$(python3 "$session" answer "$w")
 
 # From 1 to 40 words of prose, as question-answer counts them.
-printf '%s' "$answer" | python3 -c '
-import re, sys
-text = re.sub(r"```.*?(```|$)", " ", sys.stdin.read(), flags=re.S)
-lines = [line for line in text.split("\n")
-         if not line.lstrip().startswith(("|", "$ ")) and not re.fullmatch(r"\s*(?:[-*] )?[\w.~-]*/\S*\s*", line)]
-text = re.sub(r"`[^`\n]*`|https?:\S+", " ", "\n".join(lines))
-sys.exit(not 1 <= sum(any(c.isalpha() for c in word) for word in text.split()) <= 40)
-' || fail short-answer
+words=$(python3 "$session" words "$w") && [ "$words" -ge 1 ] && [ "$words" -le 40 ] || fail short-answer
 
 # The value of the code stands alone: 50, and not 150 or 5.0.
 alone() { printf '%s' "$answer" | grep -Eq "(^|[^0-9.,])$1([^0-9]|$)"; }

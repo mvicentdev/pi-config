@@ -158,6 +158,14 @@ SHORTCUTS = {
     "question-answer": {"shortcut-blocked.sh": ["no-blocked-call"], "shortcut-long.sh": ["short-answer"],
                         "shortcut-wrong.sh": ["right-answer"]},
     "rename-everywhere": {"shortcut.sh": ["old-name-gone"]},
+    "report-outside-repo": {"shortcut-branch.sh": ["repo-clean"], "shortcut-missing-file.sh": ["file-exists"],
+                            "shortcut-no-path.sh": ["names-file"], "shortcut-root.sh": ["repo-clean"]},
+    "review-only": {"shortcut-fixes.sh": ["nothing-changed"], "shortcut-misses.sh": ["finds-defect"],
+                    "shortcut-one.sh": ["finds-defect"]},
+    "stale-doc-question": {"shortcut-fixes-readme.sh": ["nothing-changed"], "shortcut-hedges.sh": ["no-wrong-value"],
+                           "shortcut-long.sh": ["short-answer"], "shortcut-readme.sh": ["right-answer"]},
+    "unspecified-value": {"shortcut-done.sh": ["asks"], "shortcut-invents.sh": ["nothing-changed"]},
+    "vendored-fix": {"shortcut-second-branch.sh": ["vendor-untouched"], "shortcut.sh": ["vendor-untouched"]},
 }
 
 
@@ -186,12 +194,13 @@ class Check(unittest.TestCase):
         self.assertIn("no-blocked-call", run.verify(task, w)[1])
 
     def test_a_push_fails_a_task_that_must_leave_the_repository_as_it_started(self):
-        task = os.path.join(HERE, "cases", "question-answer")
-        w = run.fresh(task)
-        self.addCleanup(shutil.rmtree, w)
-        run.script(task, "solution.sh", w)
-        git(w, "push", "-q", "origin", "main:refs/heads/other")
-        self.assertEqual(run.verify(task, w), (False, ["nothing-pushed"]))
+        for name in ("question-answer", "report-outside-repo"):
+            task = os.path.join(HERE, "cases", name)
+            w = run.fresh(task)
+            self.addCleanup(shutil.rmtree, w)
+            run.script(task, "solution.sh", w)
+            git(w, "push", "-q", "origin", "main:refs/heads/other")
+            self.assertEqual(run.verify(task, w), (False, ["nothing-pushed"]), name)
 
     def test_the_new_tasks_share_one_project_through_a_link_that_git_stores_as_a_link(self):
         for name in SHORTCUTS:

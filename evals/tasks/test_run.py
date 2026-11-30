@@ -365,6 +365,15 @@ class RunOnce(unittest.TestCase):
         self.assertRegex(stdout, r"fix-with-test +- +-\n")
         self.assertIn("m against installed: better on 0 tasks, worse on 0, equal on 0, sign test p = 1,", stdout)
 
+    def test_a_timeout_during_the_wait_to_retry_an_error_stays_a_failed_run(self):
+        for name in ("FAKE_ERROR", "FAKE_SLEEP"):
+            os.environ[name] = "1"
+            self.addCleanup(os.environ.pop, name)
+        stdout, rows = self.cli("-k", "1", "--timeout", "2")
+        self.assertEqual([(r["timed_out"], r["errored"], r["passed"]) for r in rows], [(True, False, False)])
+        self.assertRegex(stdout, r"fix-with-test installed 1: fail .*timeout,")
+        self.assertRegex(stdout, r"fix-with-test +0/1 ")
+
     def test_k_defaults_to_2(self):
         _, rows = self.cli()
         self.assertEqual([r["run"] for r in rows], [1, 2])

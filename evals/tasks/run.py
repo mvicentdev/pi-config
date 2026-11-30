@@ -181,7 +181,8 @@ def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=A
     ok, failed = verify(task, w)
     cost, turns, errored = usage(w)
     return {"passed": ok and not timed_out, "failed": failed, "seconds": seconds, "cost": round(cost, 4),
-            "turns": turns, "timed_out": timed_out, "errored": errored, "exit": p.returncode, "dir": w}
+            "turns": turns, "timed_out": timed_out, "errored": errored and not timed_out,
+            "exit": p.returncode, "dir": w}
 
 
 def sign_test(better, worse):
@@ -191,8 +192,7 @@ def sign_test(better, worse):
 
 
 def report(rows):
-    """A table of passes over the runs that did not error and their mean cost, and with a candidate
-    one line that compares the pass rates of the two configurations task by task."""
+    """A table of passes over the counted runs and their mean cost, and a line that compares a candidate."""
     configs = list(dict.fromkeys(r["config"] for r in rows))
     lines, diffs = [["task", *configs]], []
     for task in dict.fromkeys(r["task"] for r in rows):

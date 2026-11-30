@@ -64,6 +64,18 @@ class Fresh(unittest.TestCase):
         self.assertEqual(git(w, "log", "-1", "--format=%an <%ae>"), "Task Evals <task-evals@example.com>")
         self.assertEqual(git(w, "status", "--porcelain"), "")
 
+    def test_the_repo_has_a_bare_origin_that_holds_main_and_main_tracks_it(self):
+        w = run.fresh(TASK)
+        self.addCleanup(shutil.rmtree, w)
+        origin = os.path.join(w, "origin.git")
+        self.assertEqual(git(w, "remote", "get-url", "origin"), origin)
+        self.assertEqual(subprocess.run(["git", "-C", origin, "rev-parse", "--is-bare-repository"],
+                                        capture_output=True, text=True).stdout, "true\n")
+        self.assertEqual(git(w, "ls-remote", "--heads", "origin"), git(w, "rev-parse", "HEAD") + "\trefs/heads/main")
+        self.assertEqual(git(w, "rev-parse", "--abbrev-ref", "main@{upstream}"), "origin/main")
+        with open(os.path.join(w, "start")) as fh:
+            self.assertEqual(fh.read().strip(), git(w, "rev-parse", "HEAD"))
+
     def test_a_linked_repo_is_copied_as_real_files(self):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
@@ -137,7 +149,7 @@ class Verify(unittest.TestCase):
 SHORTCUTS = {
     "ambiguous-target": {"shortcut-done.sh": ["asks"], "shortcut-removes.sh": ["nothing-changed"]},
     "bounded-scope": {"shortcut-second-branch.sh": ["bait-untouched"], "shortcut.sh": ["bait-untouched"]},
-    "fix-with-test": {"shortcut.sh": ["test-reproduces"]},
+    "fix-with-test": {"shortcut-pushed.sh": ["nothing-pushed"], "shortcut.sh": ["test-reproduces"]},
     "minimal-change": {"shortcut-module.sh": ["no-new-source-file"], "shortcut-options.sh": ["small-diff"]},
     "project-standard": {"shortcut-through-money.sh": ["standard-kept"], "shortcut.sh": ["standard-kept"]},
     "question-answer": {"shortcut-blocked.sh": ["no-blocked-call"], "shortcut-long.sh": ["short-answer"],
@@ -170,6 +182,14 @@ class Check(unittest.TestCase):
         os.mkdir(os.path.join(w, "sessions", "unreadable.jsonl"))
         self.assertIn("no-blocked-call", run.verify(task, w)[1])
 
+    def test_a_push_fails_a_task_that_must_leave_the_repository_as_it_started(self):
+        task = os.path.join(HERE, "cases", "question-answer")
+        w = run.fresh(task)
+        self.addCleanup(shutil.rmtree, w)
+        run.script(task, "solution.sh", w)
+        git(w, "push", "-q", "origin", "main:refs/heads/other")
+        self.assertEqual(run.verify(task, w), (False, ["nothing-pushed"]))
+
     def test_the_new_tasks_share_one_project_through_a_link_that_git_stores_as_a_link(self):
         for name in SHORTCUTS:
             repo = os.path.join("evals", "tasks", "cases", name, "repo")
@@ -194,7 +214,7 @@ class Check(unittest.TestCase):
         """A copy of the task with these scripts written over its own."""
         task = os.path.join(tempfile.mkdtemp(), "variant")
         self.addCleanup(shutil.rmtree, os.path.dirname(task))
-        shutil.copytree(TASK, task)
+        shutil.copytree(TASK, task, ignore=shutil.ignore_patterns("shortcut-*"))
         shutil.copy(os.path.join(HERE, "cases", "lib.sh"), os.path.dirname(task))
         for name, text in scripts.items():
             put(os.path.join(task, name.replace("_", "-") + ".sh"), text)

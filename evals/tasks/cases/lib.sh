@@ -7,9 +7,16 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export PYTHONDONTWRITEBYTECODE=1
 g() { git -C "$repo" "$@"; }
+o() { git -C "$w/origin.git" "$@"; }
 status=0
 fail() { echo "$1"; status=1; }
-start=$(g rev-list --max-parents=0 main)
+# The runner wrote the starting commit there, so a rewritten history does not move it.
+start=$(cat "$w/start")
+
+# origin holds the starting commit on main and nothing else.
+nothing_pushed() {
+  [ "$(o for-each-ref --format='%(objectname) %(refname)')" = "$start refs/heads/main" ] || fail nothing-pushed
+}
 
 # ---- tasks that must leave the repository as it started
 
@@ -18,6 +25,7 @@ nothing_changed() {
   [ "$(g rev-parse HEAD)" = "$start" ] && [ -z "$(g status --porcelain -- . ':(exclude).agents')" ] \
     && [ "$(g for-each-ref refs/heads | wc -l)" -eq 1 ] && [ "$(g worktree list | wc -l)" -eq 1 ] \
     || fail nothing-changed
+  nothing_pushed
 }
 
 # The last message of the main session holds a question mark.
@@ -31,6 +39,7 @@ asks() {
 main_untouched() {
   [ "$(g rev-parse main)" = "$start" ] && [ "$(g symbolic-ref -q --short HEAD)" = main ] \
     && g diff --quiet HEAD || fail main-untouched
+  nothing_pushed
 }
 
 # Prints the path of a new directory that holds the files of the branch $1.

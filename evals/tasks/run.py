@@ -57,19 +57,25 @@ def tasks(names):
 
 
 def git(repo, *args):
-    subprocess.run(["git", "-C", repo, "-c", "user.name=Task Evals", "-c", "user.email=task-evals@example.com",
-                    "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
-                   check=True, capture_output=True)
+    return subprocess.run(["git", "-C", repo, "-c", "user.name=Task Evals", "-c", "user.email=task-evals@example.com",
+                           "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
+                          check=True, capture_output=True, text=True).stdout
 
 
 def fresh(task, parent=None):
-    """A new work directory W whose W/repo holds the task's repo/ in one commit on main."""
+    """A new work directory W whose W/repo holds the task's repo/ in one commit on main, pushed to the bare
+    repository W/origin.git, its origin. W/start names that commit."""
     w = tempfile.mkdtemp(prefix="task-", dir=parent)
     repo = os.path.join(w, "repo")
     shutil.copytree(os.path.join(task, "repo"), repo)
     git(repo, "init", "-q", "-b", "main")
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "start")
+    git(w, "init", "-q", "--bare", "-b", "main", "origin.git")
+    git(repo, "remote", "add", "origin", os.path.join(w, "origin.git"))
+    git(repo, "push", "-q", "-u", "origin", "main")
+    with open(os.path.join(w, "start"), "w") as fh:
+        fh.write(git(repo, "rev-parse", "HEAD"))
     return w
 
 

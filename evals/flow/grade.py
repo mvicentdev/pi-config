@@ -185,7 +185,10 @@ def subagent_cost(path, children, seen=None):
 
 # ---------------------------------------------------------------- timeline
 
-AUTOMATED_USER = re.compile(r"^\s*──── From: |^\s*<task-notification>")
+# Same messages as extensions/shared/injected.ts: Orca mail, task notifications and Paseo agent messages.
+AUTOMATED_USER = re.compile(r"^\s*(?:──── From: |<task-notification>|<paseo-system\b)")
+# Skill bodies that inline-skills prepends to the user message, stripped as main-loop-guard does.
+SKILL_BLOCK = re.compile(r"<skill\s[^>]*>[\s\S]*?</skill>\s*")
 
 
 def text_of(content):
@@ -417,7 +420,7 @@ def script_answers(ev, cwd=None):
     user_text, gathering = "", []
     for x in ev:
         if x["kind"] == "user" and not x["automated"]:
-            user_text = x["text"]
+            user_text = SKILL_BLOCK.sub("", x["text"])
         elif x["kind"] == "call" and x["name"] in LOOKUP_TOOLS and not allowed_lookup(x["name"], x["args"], cwd, user_text):
             gathering.append(x)
     out["O19"] = ans("no" if gathering else "yes", [x["id"] for x in gathering],

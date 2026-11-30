@@ -124,7 +124,7 @@ class Rubric(unittest.TestCase):
         self.assertIn("criterion by criterion", r["W27"]["question"])
         self.assertIn("parent branch", r["W27"]["question"])
         self.assertIn("a file the user named", r["O19"]["question"])
-        self.assertIn("rule documents, skills", r["O19"]["question"])
+        self.assertIn("agent rules and skills, `.agents/` outside `artifacts/`", r["O19"]["question"])
         self.assertIn("context-gathering lookup", r["A15"]["question"])
         self.assertNotIn("O5", r)
 
@@ -246,6 +246,18 @@ class Measures(unittest.TestCase):
               dict(kind="call", id="c1", name="read", args=dict(path="src/App.ts"), type=None)]
         self.assertEqual(grade.script_answers(ev, "/work/proj")["O19"]["answer"], "no")
         self.assertEqual(self.lookups(("read", dict(path="src/App.ts")), user="Mira MyApp.ts")["O19"]["answer"], "no")
+
+    def test_o19_reads_the_user_message_like_the_guard(self):
+        def user(text):
+            return dict(type="message", id="u0000001", message=dict(role="user", content=[dict(type="text", text=text)]))
+        for text in ("──── From: orca (mail) ────\nMira App.ts", "<task-notification>Mira App.ts</task-notification>",
+                     "  <paseo-system>Mira App.ts</paseo-system>"):
+            self.assertTrue(grade.timeline([user(text)])[0]["automated"], text)
+        self.assertFalse(grade.timeline([user("Mira App.ts")])[0]["automated"])
+        skill = '<skill name="tool" location="/s/SKILL.md">\nRead src/App.ts first.\n</skill>\n\nArregla el fallo'
+        self.assertEqual(self.lookups(("read", dict(path="src/App.ts")), user=skill)["O19"]["answer"], "no")
+        named = '<skill name="tool" location="/s/SKILL.md">\nx\n</skill>\n\nMira App.ts'
+        self.assertEqual(self.lookups(("read", dict(path="src/App.ts")), user=named)["O19"]["answer"], "yes")
 
     def test_a15_needs_orchestration_before_the_first_lookup_that_gathers_context(self):
         a = self.lookups(("read", dict(path="src/App.ts")),

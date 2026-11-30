@@ -24,8 +24,8 @@ Each file the main loop reads stays in its context for the rest of the conversat
 
 - An `explorer` or a `researcher` gathers the context of the main loop, earlier work included, and
   returns path:line evidence.
-- The main loop reads only the rules and skills it must open, a file the user names, its notes and
-  the output of its checks.
+- The main loop reads only agent rules and skills, `.agents/` outside `artifacts/`, a file the user
+  names, its notes and the output of its checks.
 - A `worker` also does the reading that prepares its write.
 - The `main-loop-guard` extension blocks every other read, grep, find or ls of the main loop.
 

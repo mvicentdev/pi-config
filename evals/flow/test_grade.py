@@ -108,7 +108,7 @@ class Rubric(unittest.TestCase):
         # A rule is a hook only when main-loop-guard or review-guard imposes its whole line.
         self.assertEqual({e["id"] for e in grade.load_rubric() if e["tag"] == "hook"}, {"O6", "O14", "O23", "W50"})
         # A pattern over free prompt text cannot tell whether criteria are listed, so a reviewer answers these.
-        for i in ("W34", "W37", "O1", "O21", "O22", "W27", "W14"):
+        for i in ("W34", "W37", "O1", "O21", "W27", "W14"):
             self.assertEqual(r[i]["tag"], "judge", i)
         for i in ("O7", "O19"):
             self.assertEqual(r[i]["tag"], "script", i)

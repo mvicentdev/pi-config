@@ -7,7 +7,7 @@ export const EDIT_REASON =
 	"Blocked before writing: the main loop does not change code or tests in a repository. Hand this change to a `worker` subagent with a complete brief: the goal, the exact paths, what stays untouched and the command that proves it.";
 
 export const READ_REASON =
-	"Blocked before reading: the main loop gathers no context itself. Launch an `explorer` for code, notes, earlier work or git history, or a `researcher` for outside sources, with a self-contained prompt. Read directly only AGENTS.md, CLAUDE.md, SKILL.md, files in skills/ and files in .agents/ outside .agents/artifacts/. Also markdown in the pi agent directory outside sessions/ and borradores/, temporary files, images and a file the user named. Search only inside skills/, a folder of .agents/ other than artifacts/, a temporary directory, or the docs/ and skills/ of the pi agent directory.";
+	"Blocked before reading: launch an `explorer` for code, notes and earlier work, or a `researcher` for outside sources, with a self-contained prompt. Read directly only AGENTS.md, CLAUDE.md, SKILL.md, files in skills/, files in .agents/ outside artifacts/, and markdown in the pi agent directory outside sessions/ and borradores/. Read also temporary files, images and a file the user named. Search only inside skills/, a folder of .agents/ other than artifacts/, a temporary directory, or the docs/ and skills/ of the pi agent directory.";
 
 export const STOP_LINE = "Stop and report any fact that breaks this plan.";
 

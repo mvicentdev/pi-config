@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -89,6 +90,152 @@ class Check(unittest.TestCase):
     def test_check_command_exits_0(self):
         p = subprocess.run([sys.executable, RUN, "check"], capture_output=True, text=True, cwd=REPO)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+
+
+ASSISTANT = '{"type":"message","message":{"role":"assistant","usage":{"cost":{"total":%s}}}}\n'
+USER = '{"type":"message","message":{"role":"user","content":"hola"}}\n'
+
+FAKE_PI = """#!/usr/bin/env bash
+while [ $# -gt 1 ]; do [ "$1" = --session-dir ] && sd=$2; shift; done
+mkdir -p "$sd" "$PI_CODING_AGENT_DIR/sessions/--sub--"
+printf '%s' '""" + ASSISTANT % 0.25 + USER + """' >"$sd/main.jsonl"
+printf '%s' '""" + ASSISTANT % 0.5 + """' >"$PI_CODING_AGENT_DIR/sessions/--sub--/sub.jsonl"
+env >"$FAKE_LOG/env"
+pwd >"$FAKE_LOG/cwd"
+printf '%s' "$1" >"$FAKE_LOG/prompt"
+if [ -n "$FAKE_SLEEP" ]; then sleep 60 & echo $! >"$FAKE_LOG/child"; wait; fi
+echo '{"type":"agent_end"}'
+"""
+
+
+def fake_home(root):
+    """An installed agent directory with a rules package, a symlink into it and old sessions."""
+    home = os.path.join(root, "home")
+    package = os.path.join(home, run.PACKAGE)
+    put(os.path.join(package, "AGENTS.md"), "installed rules\n")
+    put(os.path.join(home, "git", "github.com", "other", "pkg", "x"), "")
+    put(os.path.join(home, "settings.json"), "{}\n")
+    put(os.path.join(home, "sessions", "--old--", "old.jsonl"), USER)
+    os.symlink(os.path.join(package, "AGENTS.md"), os.path.join(home, "AGENTS.md"))
+    return home
+
+
+class Mirror(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        self.home = fake_home(self.root)
+        self.candidate = os.path.join(self.root, "candidate")
+        put(os.path.join(self.candidate, "AGENTS.md"), "candidate rules\n")
+        self.mirror = run.agent_dir(os.path.join(self.root, "agent"), self.candidate, self.home)
+
+    def at(self, *parts):
+        return os.path.join(self.mirror, *parts)
+
+    def test_rules_package_and_its_symlinks_point_at_the_chosen_package(self):
+        self.assertEqual(os.path.realpath(self.at(run.PACKAGE)), os.path.realpath(self.candidate))
+        with open(self.at("AGENTS.md")) as fh:
+            self.assertEqual(fh.read(), "candidate rules\n")
+
+    def test_sessions_start_empty(self):
+        self.assertFalse(os.path.islink(self.at("sessions")))
+        self.assertEqual(os.listdir(self.at("sessions")), [])
+
+    def test_every_other_entry_links_to_the_installed_one(self):
+        self.assertEqual(os.readlink(self.at("settings.json")), os.path.join(self.home, "settings.json"))
+        self.assertTrue(os.path.isfile(self.at("git", "github.com", "other", "pkg", "x")))
+
+
+class Usage(unittest.TestCase):
+    def test_cost_and_turns_sum_over_every_session_of_the_run(self):
+        w = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, w)
+        put(os.path.join(w, "sessions", "main.jsonl"), ASSISTANT % 0.1 + USER + ASSISTANT % 0.2)
+        put(os.path.join(w, "agent", "sessions", "--w--", "sub.jsonl"), ASSISTANT % 0.05 + "not json\n")
+        cost, turns = run.usage(w)
+        self.assertAlmostEqual(cost, 0.35)
+        self.assertEqual(turns, 3)
+
+
+class Summary(unittest.TestCase):
+    ROWS = [{"task": "t", "config": c, "passed": p, "cost": 1.0}
+            for c, p in (("installed", True), ("installed", True), ("installed", True),
+                         ("HEAD", True), ("HEAD", False), ("HEAD", True))]
+
+    def test_a_task_passes_only_when_all_its_runs_pass(self):
+        s = run.summary(self.ROWS)
+        self.assertEqual(s["t"]["installed"], (3, 3, 1.0))
+        self.assertEqual(s["t"]["HEAD"], (2, 3, 1.0))
+
+    def test_table_has_one_row_per_task_and_one_column_per_configuration(self):
+        lines = run.table(self.ROWS).splitlines()
+        self.assertEqual(lines[0].split(), ["task", "installed", "HEAD"])
+        self.assertEqual(lines[1].split(), ["t", "pass", "3/3", "1.00", "USD", "fail", "2/3", "1.00", "USD"])
+
+
+class RunOnce(unittest.TestCase):
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.root)
+        bin_dir = os.path.join(self.root, "bin")
+        put(os.path.join(bin_dir, "pi"), FAKE_PI)
+        os.chmod(os.path.join(bin_dir, "pi"), 0o755)
+        self.log = os.path.join(self.root, "log")
+        os.makedirs(self.log)
+        env = {"PATH": bin_dir + os.pathsep + os.environ["PATH"], "FAKE_LOG": self.log,
+               "PI_SESSION_FILE": "/parent.jsonl", "PI_SESSION_ID": "parent"}
+        old = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        self.addCleanup(lambda: [os.environ.pop(k) if v is None else os.environ.update({k: v})
+                                 for k, v in old.items()])
+        self.home = fake_home(self.root)
+        self.package = os.path.join(self.home, run.PACKAGE)
+
+    def once(self, timeout=60):
+        return run.run_once(TASK, self.package, timeout=timeout, parent=self.root, home=self.home)
+
+    def log_of(self, name):
+        with open(os.path.join(self.log, name)) as fh:
+            return fh.read()
+
+    def test_pi_runs_in_the_task_repo_with_its_own_agent_dir(self):
+        row = self.once()
+        w = row["dir"]
+        self.assertEqual(os.path.realpath(self.log_of("cwd").strip()), os.path.realpath(os.path.join(w, "repo")))
+        with open(os.path.join(TASK, "task.md")) as fh:
+            self.assertEqual(self.log_of("prompt"), fh.read())
+        env = dict(line.split("=", 1) for line in self.log_of("env").splitlines() if "=" in line)
+        self.assertEqual(env["PI_CODING_AGENT_DIR"], os.path.join(w, "agent"))
+        self.assertNotIn("PI_SESSION_FILE", env)
+        self.assertNotIn("PI_SESSION_ID", env)
+        self.assertEqual(os.listdir(os.path.join(self.home, "sessions")), ["--old--"])
+
+    def test_the_row_holds_the_verdict_cost_and_turns(self):
+        row = self.once()
+        self.assertFalse(row["passed"])
+        self.assertEqual(row["failed"], ["fix-on-a-branch"])
+        self.assertAlmostEqual(row["cost"], 0.75)
+        self.assertEqual(row["turns"], 2)
+        self.assertFalse(row["timed_out"])
+
+    def test_a_timeout_fails_the_run_and_kills_its_processes(self):
+        os.environ["FAKE_SLEEP"] = "1"
+        self.addCleanup(os.environ.pop, "FAKE_SLEEP")
+        row = self.once(timeout=2)
+        self.assertTrue(row["timed_out"])
+        self.assertFalse(row["passed"])
+        self.assertLess(row["seconds"], 30)
+        child = int(self.log_of("child"))
+        with self.assertRaises(ProcessLookupError):
+            for _ in range(20):
+                os.kill(child, 0)
+                time.sleep(0.1)
+
+    def test_out_inside_the_repository_is_refused(self):
+        p = subprocess.run([sys.executable, RUN, "run", "--out", os.path.join(REPO, "x.jsonl")],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 2)
+        self.assertFalse(os.path.exists(os.path.join(REPO, "x.jsonl")))
 
 
 if __name__ == "__main__":

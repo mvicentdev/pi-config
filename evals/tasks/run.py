@@ -5,21 +5,37 @@ Usage:
   run.py check [TASK ...]
       Proves each task's verifier with no model: it passes after solution.sh, and it fails with
       nothing done and after shortcut.sh. Exits 0 only when every task behaves so.
+  run.py run [-k N] [--model PATTERN] [--timeout SECONDS] [--out FILE] [TASK ...]
+      Runs pi k times on each task and verifies each run. Appends one JSON line per run to FILE,
+      outside this repository, and ends with a table of passes out of k and mean cost.
+      A task passes for a configuration only when all its k runs pass.
+
+Each run gets a work directory W: the task repository in W/repo, the main session in W/sessions,
+and in W/agent a mirror of the agent directory. The mirror links every installed entry except
+sessions, which starts empty, and the rules package, so subagent sessions stay inside W.
 
 A task is a folder under cases/: task.md holds the user's message, repo/ the starting project,
 verify.sh <repo> prints each failed check, solution.sh <repo> and shortcut.sh <repo> act on a copy.
 """
 import argparse
+import glob
+import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(os.path.dirname(HERE))
 CASES = os.path.join(HERE, "cases")
+AGENT_DIR = os.environ.get("PI_CODING_AGENT_DIR") or os.path.expanduser("~/.pi/agent")
+PACKAGE = "git/github.com/mvicentdev/pi-config"   # where settings.json's rules package resolves
 AUTHOR = "Task Evals <task-evals@example.com>"
 VERIFY_TIMEOUT = 300
+RUN_TIMEOUT = 900
 
 
 def tasks(names):
@@ -77,11 +93,142 @@ def check(task):
     return problems
 
 
+# ---------------------------------------------------------------- runs
+
+def shadow(src, dst, parts, target):
+    """dst links each entry of src, except the path `parts`, which leads to the link `target`."""
+    os.makedirs(dst)
+    for name in os.listdir(src):
+        if name != parts[0]:
+            os.symlink(os.path.join(src, name), os.path.join(dst, name))
+    if parts[1:]:
+        shadow(os.path.join(src, parts[0]), os.path.join(dst, parts[0]), parts[1:], target)
+    else:
+        os.symlink(target, os.path.join(dst, parts[0]))
+
+
+def agent_dir(dst, package, home=AGENT_DIR):
+    """A mirror of the agent directory home whose rules package is package and whose sessions start empty."""
+    installed = os.path.realpath(os.path.join(home, PACKAGE))
+    shadow(home, dst, PACKAGE.split("/"), package)
+    for name in os.listdir(dst):
+        link = os.path.join(dst, name)
+        real = os.path.realpath(link)
+        if os.path.islink(link) and real.startswith(installed + os.sep):
+            os.unlink(link)
+            os.symlink(os.path.join(package, os.path.relpath(real, installed)), link)
+    sessions = os.path.join(dst, "sessions")
+    if os.path.lexists(sessions):
+        os.unlink(sessions)
+    os.mkdir(sessions)
+    return dst
+
+
+def usage(w):
+    """(cost in USD, assistant turns) summed over every session file of the run in W."""
+    cost, turns = 0.0, 0
+    for root in ("sessions", "agent/sessions"):
+        for path in glob.glob(os.path.join(w, root, "**", "*.jsonl"), recursive=True):
+            with open(path, errors="replace") as fh:
+                for line in fh:
+                    try:
+                        msg = json.loads(line).get("message") or {}
+                    except (ValueError, AttributeError):
+                        continue
+                    if msg.get("role") == "assistant":
+                        turns += 1
+                        cost += ((msg.get("usage") or {}).get("cost") or {}).get("total") or 0
+    return cost, turns
+
+
+def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=AGENT_DIR):
+    """Runs pi once on a fresh copy of the task with the rules package package, and verifies the end state."""
+    w = fresh(task, parent)
+    env = {k: v for k, v in os.environ.items() if k not in ("PI_SESSION_FILE", "PI_SESSION_ID")}
+    env["PI_CODING_AGENT_DIR"] = agent_dir(os.path.join(w, "agent"), package, home)
+    with open(os.path.join(task, "task.md")) as fh:
+        prompt = fh.read()
+    cmd = ["pi", "-p", "--mode", "json", "--session-dir", os.path.join(w, "sessions"),
+           *(["--model", model] if model else []), prompt]
+    start, timed_out = time.monotonic(), False
+    with open(os.path.join(w, "events.jsonl"), "w") as out, open(os.path.join(w, "stderr.log"), "w") as err:
+        p = subprocess.Popen(cmd, cwd=os.path.join(w, "repo"), env=env, stdin=subprocess.DEVNULL, stdout=out,
+                             stderr=err, start_new_session=True)
+        try:
+            p.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        finally:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)   # also whatever the agent left running
+            except ProcessLookupError:
+                pass
+            p.wait()
+    seconds = round(time.monotonic() - start, 1)
+    ok, failed = verify(task, w)
+    cost, turns = usage(w)
+    return {"passed": ok and not timed_out, "failed": failed, "seconds": seconds, "cost": round(cost, 4),
+            "turns": turns, "timed_out": timed_out, "dir": w}
+
+
+def summary(rows):
+    """{task: {configuration: (passes, runs, mean cost)}}."""
+    acc = {}
+    for r in rows:
+        cell = acc.setdefault(r["task"], {}).setdefault(r["config"], [0, 0, 0.0])
+        cell[0] += bool(r["passed"])
+        cell[1] += 1
+        cell[2] += r["cost"]
+    return {t: {c: (p, n, cost / n) for c, (p, n, cost) in cs.items()} for t, cs in acc.items()}
+
+
+def table(rows):
+    configs = list(dict.fromkeys(r["config"] for r in rows))
+    lines = [["task", *configs]]
+    for task, cells in summary(rows).items():
+        lines.append([task, *(f"{'pass' if p == n else 'fail'} {p}/{n} {cost:.2f} USD"
+                              for p, n, cost in (cells[c] for c in configs))])
+    widths = [max(len(line[i]) for line in lines) for i in range(len(configs) + 1)]
+    return "\n".join("  ".join(x.ljust(n) for x, n in zip(line, widths)).rstrip() for line in lines)
+
+
+def run_all(args):
+    out = os.path.abspath(args.out) if args.out else None
+    if out and os.path.realpath(out).startswith(os.path.realpath(REPO) + os.sep):
+        print(f"--out must lie outside this repository: {out}", file=sys.stderr)
+        return 2
+    root = tempfile.mkdtemp(prefix="pi-task-evals-")
+    out = out or os.path.join(root, "runs.jsonl")
+    configs = [("installed", os.path.join(AGENT_DIR, PACKAGE))]
+    rows = []
+    for task in tasks(args.task):
+        for n in range(1, args.k + 1):
+            for config, package in configs:
+                row = {"task": os.path.basename(task), "config": config, "run": n,
+                       **run_once(task, package, args.model, args.timeout, root)}
+                rows.append(row)
+                with open(out, "a") as fh:
+                    fh.write(json.dumps(row) + "\n")
+                verdict = "pass" if row["passed"] else "fail " + " ".join(row["failed"] + ["timeout"] * row["timed_out"])
+                print(f"{row['task']} {config} {n}: {verdict}, {row['seconds']} s, {row['cost']:.2f} USD", flush=True)
+    print(table(rows))
+    print(f"runs: {out}")
+    return 0
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check").add_argument("task", nargs="*")
+    r = sub.add_parser("run")
+    r.add_argument("-k", type=int, default=3)
+    r.add_argument("--model")
+    r.add_argument("--timeout", type=int, default=RUN_TIMEOUT)
+    r.add_argument("--out")
+    r.add_argument("task", nargs="*")
     args = ap.parse_args(argv)
+    if args.cmd == "run":
+        return run_all(args)
     bad = 0
     for task in tasks(args.task):
         problems = check(task)

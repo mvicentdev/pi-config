@@ -46,6 +46,14 @@ class Home(unittest.TestCase):
             self.assertIn("evals/tasks", json.load(fh)["scripts"]["test"])
 
 
+class Fixture(unittest.TestCase):
+    def test_the_suite_of_the_shared_project_passes_as_it_starts(self):
+        p = subprocess.run([sys.executable, "-m", "unittest", "-q"], cwd=os.path.join(HERE, "fixture"),
+                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"), capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("Ran 0 tests", p.stderr)
+
+
 class Fresh(unittest.TestCase):
     def test_work_dir_holds_the_task_repo_committed_once_on_main(self):
         w = run.fresh(TASK)

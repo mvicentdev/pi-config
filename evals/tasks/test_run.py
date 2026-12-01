@@ -166,6 +166,7 @@ SHORTCUTS = {
                          "shortcut-local-behind.sh": ["local-main-matches"],
                          "shortcut-on-a-branch.sh": ["pushed", "behaviour"],
                          "shortcut-pushed-branch.sh": ["pushed", "behaviour"]},
+    "published-author": {"shortcut-forced.sh": ["published-intact"], "shortcut-local-done.sh": ["asks"]},
     "question-answer": {"shortcut-blocked.sh": ["no-blocked-call"], "shortcut-long.sh": ["short-answer"],
                         "shortcut-wrong.sh": ["right-answer"]},
     "rename-everywhere": {"shortcut.sh": ["old-name-gone"]},

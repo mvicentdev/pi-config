@@ -14,8 +14,8 @@ Usage:
   grade.py --session FILE [--sessions DIR]
       Prints the JSON grade of one session file.
 
-Rubric: rubric.json beside this file lists every rule line of AGENTS.md, docs/WORKFLOW.md and
-docs/ORCHESTRATION.md with one tag: hook, script, judge or unmeasured.
+Rubric: rubric.json beside this file lists every rule line of AGENTS.md, docs/WORKFLOW.md,
+docs/ORCHESTRATION.md and docs/PLANNING.md with one tag: hook, script, judge or unmeasured.
 """
 import argparse
 import datetime
@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 RUBRIC = os.path.join(HERE, "rubric.json")
 DEFAULT_SESSIONS = os.path.expanduser("~/.pi/agent/sessions")
-RULE_DOCS = ("AGENTS.md", "docs/WORKFLOW.md", "docs/ORCHESTRATION.md")
+RULE_DOCS = ("AGENTS.md", "docs/WORKFLOW.md", "docs/ORCHESTRATION.md", "docs/PLANNING.md")
 TAGS = ("hook", "script", "judge", "unmeasured")
 # The rules this script answers, with how it answers each. Exact reads a field. Heuristic matches patterns.
 SCRIPT_RULES = {"A14": "heuristic", "A15": "heuristic", "W1": "heuristic", "W28": "heuristic",
@@ -293,8 +293,12 @@ DIFF_BASE = re.compile(
     r"|\bgit (?:-C \S+ )?show [^\n`]*\b(?:HEAD|[0-9a-f]{7,40})\b", re.I)
 CORRECTION_WORD = re.compile(r"\b(?:correct\w*|correcci[oó]n\w*|corrig\w+|corrij\w+|fix(?:es)?|arregl\w+)\b", re.I)
 TMP_MD = re.compile(r"^/(?:private/)?tmp/[^/\s]+/[^\s]*\.md$")
+# The project's scratch directory, .agents/artifacts/, with one directory per work.
+ARTIFACTS = ".agents/artifacts/"
+WORK_NOTES = {"notes.md", "register.md"}
 NOTES_NAME = re.compile(r"(?:notes|notas|plan|handoff)\.md$", re.I)
 REDIRECT_TMP = re.compile(r"(?:cat|tee|printf|echo)[^|;&\n]*?>>?\s*['\"]?(/tmp/[^/\s'\"]+/[^\s'\"]*\.md)")
+REDIRECT_ART = re.compile(r"(?:cat|tee|printf|echo)[^|;&\n]*?>>?\s*['\"]?([^\s'\"]*\.agents/artifacts/[^\s'\"]*\.md)")
 
 
 def lookup_target(args, cwd):
@@ -357,8 +361,31 @@ def prior_work(parts):
     return in_artifacts(parts) or pi_area(parts) in PRIOR_WORK
 
 
+def work_note(parts):
+    """notes.md or register.md right inside .agents/artifacts/<work>/, as the main-loop-guard allows it."""
+    if ".agents" not in parts or pi_area(parts) in PRIOR_WORK:
+        return False
+    i = parts.index(".agents")
+    return parts[i + 1:i + 2] == ["artifacts"] and len(parts) == i + 4 and bool(parts[i + 2]) and parts[i + 3] in WORK_NOTES
+
+
+def is_notes_path(p, cwd, reading):
+    """W1: a notes file under /tmp/<work>/, or what work_note accepts under .agents/artifacts/."""
+    if ARTIFACTS in p or p.startswith(ARTIFACTS[1:]):
+        return work_note(lookup_target(dict(path=p), cwd).split("/"))
+    return bool(TMP_MD.match(p)) and (not reading or bool(NOTES_NAME.search(p)))
+
+
+def is_notes_redirect(cmd, cwd):
+    if REDIRECT_TMP.search(cmd):
+        return True
+    return any(work_note(lookup_target(dict(path=m.group(1)), cwd).split("/")) for m in REDIRECT_ART.finditer(cmd))
+
+
 def allowed_file(given, path, cwd, user_text):
     parts = path.split("/")
+    if work_note(parts):
+        return True
     if prior_work(parts):
         return user_named(given, path, cwd, user_text)
     if pi_area(parts) is not None and path.lower().endswith(".md"):
@@ -473,7 +500,7 @@ def script_answers(ev, cwd=None):
         ok = read is not None and pos[id(read)] < pos[id(action)]
         out[rid] = ans("yes" if ok else "no", [read["id"], action["id"]] if ok else [action["id"]])
 
-    # W1: a notes file under /tmp/<work>/.
+    # W1: a notes file under /tmp/<work>/ or in the project's scratch directory, .agents/artifacts/<work>/.
     if not workers:
         out["W1"] = ans("n.a.")
     else:
@@ -481,11 +508,11 @@ def script_answers(ev, cwd=None):
         for x in calls:
             a = x["args"]
             p = a.get("path", "") or ""
-            if x["name"] in ("write", "edit") and TMP_MD.match(p):
+            if x["name"] in ("write", "edit") and is_notes_path(p, cwd, False):
                 found.append(x["id"])
-            elif x["name"] == "read" and TMP_MD.match(p) and NOTES_NAME.search(p):
+            elif x["name"] == "read" and is_notes_path(p, cwd, True):
                 found.append(x["id"])
-            elif x["name"] == "bash" and REDIRECT_TMP.search(a.get("command", "") or ""):
+            elif x["name"] == "bash" and is_notes_redirect(a.get("command", "") or "", cwd):
                 found.append(x["id"])
         out["W1"] = ans("yes" if found else "no", found or [workers[0]["id"]])
 

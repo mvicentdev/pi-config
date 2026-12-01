@@ -261,6 +261,45 @@ test(".agents/artifacts es trabajo anterior y lo reúne un subagente", () => {
 	assert.equal(readReason("grep", { pattern: "x", path: join(repo, ".agents", "artifacts") }, root, scope), READ_REASON);
 });
 
+test("el bucle principal lee solo notes.md y register.md justo dentro de .agents/artifacts/<trabajo>/", () => {
+	const work = join(repo, ".agents", "artifacts", "work");
+	mkdirSync(join(work, "deep"), { recursive: true });
+	mkdirSync(join(repo, ".agents", "artifacts", "linked"), { recursive: true });
+	for (const file of ["notes.md", "register.md", "design.md", "deep/notes.md"]) writeFileSync(join(work, file), "x\n");
+	writeFileSync(join(repo, ".agents", "artifacts", "notes.md"), "x\n");
+	symlinkSync(join(repo, "README.md"), join(repo, ".agents", "artifacts", "linked", "notes.md"));
+	for (const path of [".agents/artifacts/work/notes.md", ".agents/artifacts/work/register.md", join(work, "notes.md"), join(work, "register.md")]) {
+		assert.equal(readReason("read", { path }, repo, scope), null, path);
+		assert.equal(readReason("grep", { pattern: "x", path }, repo, scope), null, path);
+	}
+	// Todo lo demás de artifacts/ sigue bloqueado: otros ficheros, otra profundidad, un enlace a fuera y el directorio.
+	for (const path of [".agents/artifacts/work/design.md", ".agents/artifacts/work/deep/notes.md", ".agents/artifacts/notes.md",
+		".agents/artifacts/linked/notes.md", ".agents/artifacts/work/../old.md", ".agents/artifacts/old.md", ".agents/artifacts/work/NOTES.md"]) {
+		assert.equal(readReason("read", { path }, repo, scope), READ_REASON, path);
+	}
+	for (const tool of ["ls", "grep", "find"]) {
+		assert.equal(readReason(tool, { pattern: "x", path: ".agents/artifacts/work" }, repo, scope), READ_REASON, tool);
+	}
+	assert.equal(readReason("grep", { pattern: "x", path: ".agents/artifacts/work/*.md" }, repo, scope), READ_REASON);
+	// Las sesiones pasadas siguen bloqueadas aunque su ruta termine como unas notas.
+	const past = join(agentDir, "sessions", ".agents", "artifacts", "work");
+	mkdirSync(past, { recursive: true });
+	writeFileSync(join(past, "notes.md"), "x\n");
+	assert.equal(readReason("read", { path: join(past, "notes.md") }, repo, scope), READ_REASON);
+	const drafts = join(agentDir, "borradores", ".agents", "artifacts", "w");
+	mkdirSync(drafts, { recursive: true });
+	writeFileSync(join(drafts, "notes.md"), "x\n");
+	assert.equal(readReason("read", { path: join(drafts, "notes.md") }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(agentDir, "borradores/.agents/artifacts/w/notes.md") }, repo, scope), READ_REASON);
+	// Un directorio de trabajo que es un enlace a fuera de artifacts/ no deja leer sus notas.
+	const outside = join(root, "outside-work");
+	mkdirSync(outside, { recursive: true });
+	writeFileSync(join(outside, "notes.md"), "x\n");
+	symlinkSync(outside, join(repo, ".agents", "artifacts", "escaped"));
+	assert.equal(readReason("read", { path: ".agents/artifacts/escaped/notes.md" }, repo, scope), READ_REASON);
+	assert.equal(readReason("read", { path: join(repo, ".agents", "artifacts", "escaped", "notes.md") }, repo, scope), READ_REASON);
+});
+
 test("deja leer el markdown del directorio de pi, también a través de sus enlaces", () => {
 	assert.equal(readReason("read", { path: join(agentDir, "docs", "design.md") }, repo, scope), null);
 	assert.equal(readReason("read", { path: join(agentDir, "git", "src", "notes.md") }, repo, scope), null);

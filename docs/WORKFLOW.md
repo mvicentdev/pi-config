@@ -7,7 +7,8 @@ approves and discards. A project's skill that defines its own procedure outranks
 
 A change built on a wrong reading of the request wastes the user's review.
 
-- Open the notes file in a directory under `/tmp` named after the work.
+- Open the notes file, `notes.md`, in `.agents/artifacts/<work>/` when the project ignores that
+  directory, or in `/tmp/<work>/` otherwise.
 - Write there the route, the outcome the user will see and the checks that will prove it.
 - A direct change goes to Plan. When the user vetoes it, stop, keep what is built and ask.
 - A direct change that uncovers a product decision moves to Specify.
@@ -26,6 +27,7 @@ Done when the user approves the specification in writing.
 
 Two workers that share a file undo each other's work, so each one gets its own worktree.
 
+- Size the design first.
 - One `worker` takes the work by default. Up to five take tasks that share no file and no contract.
 - Tasks that depend on one another go to one worker, resumed for each next task.
 - Create one worktree per worker, on a branch forked from the parent branch, where the task started.
@@ -34,9 +36,10 @@ Two workers that share a file undo each other's work, so each one gets its own w
   and prunes them. Run each of its `wt` commands as `git wt`, because `wt` alone is another program.
 - Without rules, the branch is `<conventional-commit-type>/<concept>-<operation>` in kebab-case.
 - Before a parallel launch, write to the notes file the names, interfaces and form the workers share.
-- Open the register beside the notes file: one line per thing the flow creates.
+- Open the register, `register.md`, beside the notes file: one line per thing the flow creates.
 
-Done when each task has its written assignment, and the register lists each worktree and branch.
+Done when any design the change takes is approved, each task has its written assignment, and the
+register lists each worktree and branch.
 
 ## 4. Build
 

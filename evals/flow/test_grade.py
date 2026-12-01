@@ -83,7 +83,8 @@ class Rubric(unittest.TestCase):
         d = tempfile.mkdtemp()
         os.makedirs(os.path.join(d, "docs"))
         for name, body in (("AGENTS.md", "# A\n\n- Keep one.\n- Add two,\n  over two lines.\n"),
-                           ("docs/WORKFLOW.md", "# W\n"), ("docs/ORCHESTRATION.md", "# O\n")):
+                           ("docs/WORKFLOW.md", "# W\n"), ("docs/ORCHESTRATION.md", "# O\n"),
+                           ("docs/PLANNING.md", "# P\n")):
             put(os.path.join(d, name), body)
         entries = [dict(id="A1", doc="AGENTS.md", text="Keep one.", tag="unmeasured"),
                    dict(id="A2", doc="AGENTS.md", text="Gone.", tag="unmeasured")]
@@ -165,6 +166,40 @@ class Measures(unittest.TestCase):
         ev = [dict(kind="user", id="u1", text=user, automated=False)]
         ev += [dict(kind="call", id=f"c{i}", name=name, args=args, type=None) for i, (name, args) in enumerate(calls)]
         return grade.script_answers(ev, cwd)
+
+    def test_w1_accepts_a_notes_file_under_tmp_or_in_the_project_scratch_directory(self):
+        worker = dict(kind="call", id="w1", name="Agent", args=dict(prompt="build"), type="worker")
+
+        def w1(name, path):
+            args = dict(command=path) if name == "bash" else dict(path=path)
+            call = dict(kind="call", id="c1", name=name, args=args, type=None)
+            return grade.script_answers([worker, call], "/work/proj")["W1"]["answer"]
+        for name, path in (("write", "/tmp/work/notes.md"), ("write", "/work/proj/.agents/artifacts/work/notes.md"),
+                           ("edit", ".agents/artifacts/work/notes.md"), ("read", ".agents/artifacts/work/notes.md"),
+                           ("bash", "cat > /tmp/work/notes.md <<'EOF'"),
+                           ("bash", "cat > .agents/artifacts/work/notes.md <<'EOF'"),
+                           ("bash", "printf x >> /work/proj/.agents/artifacts/work/register.md")):
+            self.assertEqual(w1(name, path), "yes", (name, path))
+        for name, path in (("write", "/work/proj/docs/notes.md"), ("write", "/work/proj/.agents/notes.md"),
+                           ("write", ".agents/docs/notes.md"), ("read", ".agents/artifacts/work/other.md"),
+                           ("read", ".agents/artifacts/notes.md"), ("write", ".agents/artifacts/notes.md"),
+                           ("bash", "cat > .agents/artifacts/notes.md <<'EOF'"),
+                           ("bash", "cat > docs/notes.md <<'EOF'"),
+                           ("write", ".agents/artifacts/work/design.md"), ("edit", ".agents/artifacts/work/deep/notes.md"),
+                           ("write", "/work/proj/.agents/artifacts/work/other.md"),
+                           ("bash", "cat > .agents/artifacts/work/design.md <<'EOF'"),
+                           ("bash", "tee /work/proj/.agents/artifacts/work/deep/register.md")):
+            self.assertEqual(w1(name, path), "no", (name, path))
+        # /tmp keeps accepting any markdown file under /tmp/<work>/.
+        self.assertEqual(w1("write", "/tmp/work/design.md"), "yes")
+
+    def test_o19_says_yes_to_the_notes_and_register_inside_a_work_directory_of_artifacts(self):
+        for path in (".agents/artifacts/work/notes.md", "/work/proj/.agents/artifacts/work/register.md"):
+            self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "yes", path)
+        for name, path in (("read", ".agents/artifacts/work/design.md"), ("read", ".agents/artifacts/work/deep/notes.md"),
+                           ("read", ".agents/artifacts/notes.md"), ("read", ".agents/artifacts/old.md"),
+                           ("ls", ".agents/artifacts/work"), ("read", "/home/u/.pi/agent/sessions/.agents/artifacts/w/notes.md")):
+            self.assertEqual(self.lookups((name, dict(path=path)))["O19"]["answer"], "no", (name, path))
 
     def test_o19_says_no_to_a_lookup_outside_the_allowed_set(self):
         for name, args in (("read", dict(path="src/App.ts")), ("grep", dict(pattern="x")), ("ls", {}),

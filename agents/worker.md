@@ -21,6 +21,8 @@ Your prompt names the rules, skills and documents that say how to work. Read the
 
 ## Report
 
+- When the assignment asks for a design, the report is that design, and the lines below then cover
+  only what you changed to write it.
 - One line per file you changed.
 - Each command you ran, with its exit code, result and any failing output.
 - How you checked each claim (read at path:line, ran a command, measured) and what that check covered.

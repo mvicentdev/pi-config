@@ -48,7 +48,7 @@ A subagent sees only its prompt, so the prompt carries everything the task needs
 - It carries the goal, the decisions already taken, the exact paths and lines, and what must stay
   untouched.
 - Its done criterion is the command that proves the work.
-- It names the paths of the project's rules and of the skills to read first, never a summary of them.
+- It names the paths of only the rules and skills its task touches, never a summary of them.
 - The `main-loop-guard` extension ends each prompt with the line to stop and report a fact that
   breaks the plan.
 - It copies each rule the task must follow that those paths do not hold.

@@ -74,6 +74,17 @@ test("el bucle principal no lee, busca ni lista código de un repositorio", () =
 	assert.deepEqual(handler({ toolName: "read", input: { path: ".agents/artifacts/old.md" } }, ctx), blocked);
 });
 
+test("el bucle principal retoma sus notas de .agents/artifacts/<trabajo>/ y nada más de artifacts", () => {
+	const handler = toolCall();
+	const ctx = { cwd: join(root, "repo") };
+	for (const path of [".agents/artifacts/work/notes.md", ".agents/artifacts/work/register.md"]) {
+		assert.equal(handler({ toolName: "read", input: { path } }, ctx), undefined, path);
+	}
+	for (const path of [".agents/artifacts/work/design.md", ".agents/artifacts/notes.md", ".agents/artifacts/old.md"]) {
+		assert.deepEqual(handler({ toolName: "read", input: { path } }, ctx), { block: true, reason: READ_REASON }, path);
+	}
+});
+
 test("el bucle principal lee reglas, skills, sus notas, imágenes y el directorio de pi", () => {
 	const handler = toolCall();
 	const ctx = { cwd: join(root, "repo") };
@@ -83,7 +94,7 @@ test("el bucle principal lee reglas, skills, sus notas, imágenes y el directori
 	assert.deepEqual(handler({ toolName: "read", input: { path: join(root, "agent", "settings.json") } }, ctx), { block: true, reason: READ_REASON });
 });
 
-test("sin rutas de prueba, el directorio de pi es el de getAgentDir y las notas viven en /tmp", () => {
+test("sin rutas de prueba, el directorio de pi es el de getAgentDir y se leen las notas de /tmp y las temporales", () => {
 	const handler = handlersOf({}).get("tool_call");
 	const ctx = { cwd: join(root, "repo") };
 	assert.equal(handler({ toolName: "read", input: { path: join(getAgentDir(), "docs", "ORCHESTRATION.md") } }, ctx), undefined);

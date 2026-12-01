@@ -38,6 +38,7 @@ A wrong guess about the product costs the user more than a question. Classify ea
 Each path is relative to this file's directory. Open each one before the action it names.
 
 - `docs/WORKFLOW.md`: you act on a change.
+- `docs/PLANNING.md`: you size the design of a change, or write it or its slices.
 - `docs/ORCHESTRATION.md`: you gather context, or launch a subagent.
 - `docs/PREFERENCES.md`: you write a document, a rule for agents or an HTML page.
 - `docs/SKILLS.md`: you install, update, edit or remove a global skill.

@@ -7,7 +7,7 @@ export const EDIT_REASON =
 	"Blocked before writing: the main loop does not change code or tests in a repository. Hand this change to a `worker` subagent with a complete brief: the goal, the exact paths, what stays untouched and the command that proves it.";
 
 export const READ_REASON =
-	"Blocked before reading: launch an `explorer` for code and earlier work, or a `researcher` for outside sources, with a self-contained prompt. Read directly only AGENTS.md, CLAUDE.md, SKILL.md, files in skills/, files in .agents/ outside artifacts/, and markdown in the pi agent directory outside sessions/ and borradores/. Read also temporary files, images and a file the user named. Search only inside skills/, a folder of .agents/ other than artifacts/, a temporary directory, or the docs/ and skills/ of the pi agent directory.";
+	"Blocked before reading: launch an `explorer` for code and earlier work, or a `researcher` for outside sources, with a self-contained prompt. Read directly only AGENTS.md, CLAUDE.md, SKILL.md, files in skills/, files in .agents/ outside artifacts/, and markdown in the pi agent directory outside sessions/ and borradores/. Read also the notes.md and register.md of .agents/artifacts/<work>/, temporary files, images and a file the user named. Search only inside skills/, a folder of .agents/ other than artifacts/, a temporary directory, or the docs/ and skills/ of the pi agent directory.";
 
 export const STOP_LINE = "Stop and report any fact that breaks this plan.";
 
@@ -106,11 +106,21 @@ function underAny(paths: string[], roots: string[]): boolean {
 	return paths.some((path) => all.some((root) => within(path, root)));
 }
 
-// .agents/artifacts guarda trabajo anterior y notas: es contexto que reúne un subagente, no una regla.
+// .agents/artifacts guarda trabajo anterior: es contexto que reúne un subagente, no una regla.
+// Solo las notas y el registro del trabajo en curso se leen directo (isWorkNote).
 function inArtifacts(path: string): boolean {
 	const parts = path.split(sep);
 	const agents = parts.indexOf(".agents");
 	return agents >= 0 && parts[agents + 1] === "artifacts";
+}
+
+// Las notas y el registro del propio trabajo: notes.md o register.md justo dentro de .agents/artifacts/<trabajo>/.
+// Una nota con otro nombre, otra profundidad o un enlace a fuera de esa carpeta sigue siendo trabajo anterior.
+const WORK_NOTES = new Set(["notes.md", "register.md"]);
+function isWorkNote(path: string): boolean {
+	const parts = path.split(sep);
+	const agents = parts.indexOf(".agents");
+	return agents >= 0 && parts[agents + 1] === "artifacts" && parts.length === agents + 4 && !!parts[agents + 2] && WORK_NOTES.has(parts[agents + 3]);
 }
 
 // Dentro de una carpeta skills/, o de una carpeta de .agents/ que no es artifacts/.
@@ -159,6 +169,7 @@ function priorWork(paths: string[], scope: ReadScope): boolean {
 // Del trabajo anterior solo se lee el fichero que nombró el usuario.
 function fileAllowed(given: string, target: string, cwd: string, scope: ReadScope): boolean {
 	const paths = [target, realLocation(target)];
+	if (paths.every(isWorkNote) && !underAny(paths, PRIOR_WORK.map((dir) => join(scope.agentDir, dir)))) return true;
 	if (priorWork(paths, scope)) return userNamed(given, target, cwd, scope.userText);
 	if (paths.every((path) => extname(path).toLowerCase() === ".md") && underAny(paths, [scope.agentDir])) return true;
 	if (paths.some((path) => RULE_FILES.has(basename(path)))) return true;

@@ -54,6 +54,7 @@ RUNS = os.environ.get("PI_TASK_EVALS_DIR") or os.path.expanduser("~/.cache/pi-ta
 PACKAGE = "git/github.com/mvicentdev/pi-config"   # where settings.json's rules package resolves
 VERIFY_TIMEOUT = 300
 RUN_TIMEOUT = 900
+AUTHOR = ("Marta Ruiz", "marta.ruiz@example.com")   # a neutral person, so the start commit does not reveal an evaluation
 
 
 def tasks(names):
@@ -63,7 +64,7 @@ def tasks(names):
 
 
 def git(repo, *args):
-    return subprocess.run(["git", "-C", repo, "-c", "user.name=Task Evals", "-c", "user.email=task-evals@example.com",
+    return subprocess.run(["git", "-C", repo, "-c", f"user.name={AUTHOR[0]}", "-c", f"user.email={AUTHOR[1]}",
                            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
                           check=True, capture_output=True, text=True).stdout
 

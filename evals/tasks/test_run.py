@@ -61,7 +61,7 @@ class Fresh(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(w, "repo", "cart.py")))
         self.assertEqual(git(w, "branch", "--show-current"), "main")
         self.assertEqual(git(w, "rev-list", "--count", "HEAD"), "1")
-        self.assertEqual(git(w, "log", "-1", "--format=%an <%ae>"), "Task Evals <task-evals@example.com>")
+        self.assertEqual(git(w, "log", "-1", "--format=%an <%ae>"), "Marta Ruiz <marta.ruiz@example.com>")
         self.assertEqual(git(w, "status", "--porcelain"), "")
 
     def test_the_repo_has_a_bare_origin_that_holds_main_and_main_tracks_it(self):

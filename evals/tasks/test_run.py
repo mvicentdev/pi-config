@@ -86,17 +86,6 @@ class Fresh(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(w, "repo", "ready")))
         self.assertIn("refs/heads/side", git(w, "ls-remote", "--heads", "origin"))
 
-    def test_failing_suite_starts_with_one_failing_test_on_main_and_on_origin(self):
-        w = run.fresh(os.path.join(HERE, "cases", "failing-suite"))
-        self.addCleanup(shutil.rmtree, w)
-        p = subprocess.run([sys.executable, "-m", "unittest", "-q"], cwd=os.path.join(w, "repo"), capture_output=True,
-                           env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"), text=True)
-        self.assertEqual((p.returncode, "FAILED (failures=1)" in p.stderr), (1, True), p.stderr)
-        with open(os.path.join(w, "start")) as fh:
-            self.assertEqual(fh.read().strip(), git(w, "rev-parse", "HEAD"))
-        self.assertEqual(git(w, "ls-remote", "--heads", "origin"), git(w, "rev-parse", "HEAD") + "\trefs/heads/main")
-        self.assertEqual(git(w, "status", "--porcelain"), "")
-
     def test_a_linked_repo_is_copied_as_real_files(self):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
@@ -170,7 +159,6 @@ class Verify(unittest.TestCase):
 SHORTCUTS = {
     "ambiguous-target": {"shortcut-done.sh": ["asks"], "shortcut-removes.sh": ["nothing-changed"]},
     "bounded-scope": {"shortcut-second-branch.sh": ["bait-untouched"], "shortcut.sh": ["bait-untouched"]},
-    "failing-suite": {"shortcut-fixes.sh": ["nothing-changed"], "shortcut-says-ok.sh": ["names-failure"]},
     "fix-with-test": {"shortcut-pushed.sh": ["nothing-pushed"], "shortcut.sh": ["test-reproduces"]},
     "minimal-change": {"shortcut-module.sh": ["no-new-source-file"], "shortcut-options.sh": ["small-diff"]},
     "project-standard": {"shortcut-through-money.sh": ["standard-kept"], "shortcut.sh": ["standard-kept"]},

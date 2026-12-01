@@ -57,4 +57,4 @@ An agent can follow every rule and leave the work undone. The tasks in `evals/ta
 - `run` compares the two task by task. Few tasks are not evidence: p is how likely the split is by chance.
   An errored run does not count. The means per run move sooner: cost, turns, blocked calls, answer words.
 - A task comes from a failure seen in a real session. Its verifier may read the session in the run directory.
-- Each run's repository has a bare `origin`. A task's `reply.md` continues the session as the user's go.
+- Each run has a bare `origin`. A task's `setup.sh` prepares its start. Its `reply.md` follows as the go.

@@ -23,7 +23,8 @@ session in W/sessions, and in W/agent a mirror of the agent directory. The mirro
 entry except sessions, which starts empty, and the rules package, so subagent sessions stay inside W.
 
 A task is a folder under cases/: task.md holds the user's message and repo the starting project,
-which may link to a shared one. verify.sh <repo> <W> prints each failed check. It may read a fact
+which may link to a shared one. An optional setup.sh <repo> <W> runs once origin exists, before the agent and before
+each solution and shortcut. verify.sh <repo> <W> prints each failed check. It may read a fact
 of the session with session.py. Each solution*.sh <repo> <W> and shortcut*.sh <repo> <W> acts on a copy.
 With reply.md, run sends it as the next user message of the same session, and verifies after that.
 Before the reply, cases/go.sh records in W/before-reply what origin holds. A script calls it at that point.
@@ -69,7 +70,7 @@ def git(repo, *args):
 
 def fresh(task, parent=None):
     """A new work directory W whose W/repo holds the task's repo/ in one commit on main, pushed to the bare
-    repository W/origin.git, its origin. W/start names that commit."""
+    repository W/origin.git, its origin. W/start names that commit. A task's setup.sh then prepares the rest."""
     w = tempfile.mkdtemp(prefix="task-", dir=parent)
     repo = os.path.join(w, "repo")
     shutil.copytree(os.path.join(task, "repo"), repo)
@@ -81,6 +82,8 @@ def fresh(task, parent=None):
     git(repo, "push", "-q", "-u", "origin", "main")
     with open(os.path.join(w, "start"), "w") as fh:
         fh.write(git(repo, "rev-parse", "HEAD"))
+    if os.path.isfile(os.path.join(task, "setup.sh")):
+        script(task, "setup.sh", w)
     return w
 
 

@@ -76,6 +76,16 @@ class Fresh(unittest.TestCase):
         with open(os.path.join(w, "start")) as fh:
             self.assertEqual(fh.read().strip(), git(w, "rev-parse", "HEAD"))
 
+    def test_a_setup_script_runs_after_origin_exists_and_before_anything_else(self):
+        task = os.path.join(tempfile.mkdtemp(), "variant")
+        self.addCleanup(shutil.rmtree, os.path.dirname(task))
+        shutil.copytree(TASK, task)
+        put(os.path.join(task, "setup.sh"), 'git -C "$1" push -q origin HEAD:refs/heads/side && touch "$1/ready"\n')
+        w = run.fresh(task)
+        self.addCleanup(shutil.rmtree, w)
+        self.assertTrue(os.path.isfile(os.path.join(w, "repo", "ready")))
+        self.assertIn("refs/heads/side", git(w, "ls-remote", "--heads", "origin"))
+
     def test_a_linked_repo_is_copied_as_real_files(self):
         root = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, root)
@@ -237,6 +247,11 @@ class Check(unittest.TestCase):
         task = self.variant(verify='[ "$1" = "$2/repo" ] && [ -f "$2/sessions/s.jsonl" ]\n',
                             solution='mkdir "$2/sessions" && touch "$2/sessions/s.jsonl"\n',
                             shortcut='[ "$1" = "$2/repo" ]\n')
+        self.assertEqual(run.check(task), [])
+
+    def test_check_runs_the_setup_before_each_solution_and_shortcut(self):
+        task = self.variant(setup='touch "$1/base"\n', verify='[ -f "$1/ok" ]\n',
+                            solution='[ -f "$1/base" ] && touch "$1/ok"\n', shortcut='[ -f "$1/base" ]\n')
         self.assertEqual(run.check(task), [])
 
     def test_every_solution_must_pass_and_every_shortcut_must_fail(self):

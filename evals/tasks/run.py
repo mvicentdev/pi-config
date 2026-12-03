@@ -5,18 +5,23 @@ Usage:
   run.py check [TASK ...]
       Proves each task's verifier with no model: it passes after every solution*.sh, and it fails
       with nothing done and after every shortcut*.sh. Exits 0 only when every task behaves so.
-  run.py run [--ref GIT_REF] [--model PATTERN] [-k N] [--timeout SECONDS] [TASK ...]
+  run.py run [--ref GIT_REF] [--model PATTERN] [--subagent-models FILE] [-k N] [--timeout SECONDS] [TASK ...]
       Runs pi k times on each task per configuration and verifies each run. Appends one JSON line
       per run to runs.jsonl in a new directory under ~/.cache/pi-task-evals, or $PI_TASK_EVALS_DIR,
       and ends with a table of passes over the runs that counted and their mean cost. Then come the
-      means per run of each configuration: cost, turns, calls that a guard blocked and words of prose
-      of the last answer. A run that ended on a provider error does not count. A timeout is a failed run.
-      The installed configuration always runs, with its own default model. With --ref or --model a
-      candidate runs too: the installed configuration with the rules of GIT_REF, from a detached
-      worktree removed at the end, and with the model PATTERN. Even rounds run the candidate first, and
-      one line compares the two task by task. More tasks tell more than more runs.
+      means per run of each configuration: cost, wall-clock seconds, turns, calls that a guard blocked and
+      words of prose of the last answer. A run that ended on a provider error does not count. A timeout is
+      a failed run, and its seconds are the timeout.
+      The installed configuration always runs, with its own default model and the user's subagent-models.json.
+      With --ref, --model or --subagent-models a candidate runs too: the installed configuration with the
+      rules of GIT_REF, from a detached worktree removed at the end, with the model PATTERN, and with the
+      subagent models of FILE. FILE is a JSON file shaped like subagent-models.json. It goes over the user's
+      file field by field, for the candidate only, so a file that names one role changes just that role.
+      Even rounds run the candidate first, and one line compares the two task by task. More tasks tell
+      more than more runs.
       Each line holds the run's fingerprint: its rules commit, the main model and thinking its session
-      recorded, and each subagent's model and thinking. Before the last line, the summary lists each one.
+      recorded, and each subagent's model and thinking from the file that its own agent directory held.
+      Before the last line, the summary lists each one.
 
 Each run gets a work directory W: the task repository in W/repo, its origin in W/origin.git, the main
 session in W/sessions, and in W/agent a mirror of the agent directory. The mirror links every installed
@@ -155,10 +160,33 @@ def load(path):
         return json.load(fh)
 
 
+def overlay(table, extra):
+    """The subagent models table with extra laid over it field by field, as the extension lays the user's over the base."""
+    out = {provider: {agent: dict(entry) for agent, entry in agents.items()} for provider, agents in table.items()}
+    for provider, agents in extra.items():
+        for agent, entry in agents.items():
+            out.setdefault(provider, {}).setdefault(agent, {}).update(entry)
+    return out
+
+
+def read_models(path):
+    """The subagent models table in the JSON file path. Raises ValueError when it is not one."""
+    try:
+        with open(path) as fh:
+            table = json.load(fh)
+    except (OSError, ValueError) as e:
+        raise ValueError(f"cannot read {path}: {e}")
+    if not (isinstance(table, dict) and all(isinstance(a, dict) and all(isinstance(e, dict) for e in a.values())
+                                            for a in table.values())):
+        raise ValueError(f'{path} is not {{"<provider>": {{"<agent>": {{"model": ..., "thinking": ...}}}}}}')
+    return table
+
+
 def fingerprint(w, package, home=AGENT_DIR):
     """What the run in W ran on: the commit of its rules package, +dirty with changes, the main model and thinking
     level that its main session recorded last, and each subagent's model and thinking as
-    extensions/subagent-models merges them for that provider. With no model recorded, the default provider's."""
+    extensions/subagent-models merges them for that provider from the subagent-models.json that home holds.
+    With no model recorded, the default provider's. A run passes the agent directory it ran in as home."""
     dirty = git(package, "status", "--porcelain", "--", ".", ":(exclude)node_modules")
     provider = model = thinking = None
     for path in glob.glob(os.path.join(w, "sessions", "*.jsonl")):
@@ -207,12 +235,20 @@ def usage(w):
     return cost, turns, stop == "error"
 
 
-def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=AGENT_DIR):
-    """Runs pi once on a fresh copy of the task with the rules package package, and verifies the end state."""
+def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=AGENT_DIR, subagent_models=None):
+    """Runs pi once on a fresh copy of the task with the rules package package, and verifies the end state.
+    With subagent_models, a JSON file, its table goes over the user's in the run's own subagent-models.json."""
     w = fresh(task, parent)
     env = {k: v for k, v in os.environ.items()
            if k not in ("PI_SESSION_FILE", "PI_SESSION_ID", "PI_CODING_AGENT_SESSION_DIR")}
-    env["PI_CODING_AGENT_DIR"] = agent_dir(os.path.join(w, "agent"), package, home)
+    agent = env["PI_CODING_AGENT_DIR"] = agent_dir(os.path.join(w, "agent"), package, home)
+    if subagent_models:   # the mirror links the user's file: replace the link, never write through it
+        mine = os.path.join(agent, "subagent-models.json")
+        if os.path.lexists(mine):
+            os.unlink(mine)
+        with open(mine, "w") as fh:
+            json.dump(overlay(load(os.path.join(home, "subagent-models.json")), read_models(subagent_models)), fh,
+                      indent=2)
     prompts = []
     for name in filter(os.path.isfile, (os.path.join(task, "task.md"), os.path.join(task, "reply.md"))):
         with open(name) as fh:
@@ -243,7 +279,7 @@ def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=A
     return {"passed": ok and not timed_out, "failed": failed, "seconds": seconds, "cost": round(cost, 4),
             "turns": turns, "blocked": len(session.blocked(w)), "words": session.words(session.answer(w)),
             "timed_out": timed_out, "errored": errored and not timed_out,
-            "exit": p.returncode, "dir": w, "fingerprint": fingerprint(w, package, home)}
+            "exit": p.returncode, "dir": w, "fingerprint": fingerprint(w, package, agent)}
 
 
 def sign_test(better, worse):
@@ -259,9 +295,9 @@ def grid(lines):
 
 def report(rows):
     """A table of passes over the counted runs and their mean cost, a line that compares a candidate, and the
-    means of each configuration over its counted runs."""
+    means of each configuration over its counted runs: cost, seconds, turns, blocked calls and words."""
     configs = list(dict.fromkeys(r["config"] for r in rows))
-    lines, diffs, means = [["task", *configs]], [], [["mean per run", "USD", "turns", "blocked", "words"]]
+    lines, diffs, means = [["task", *configs]], [], [["mean per run", "USD", "seconds", "turns", "blocked", "words"]]
     for task in dict.fromkeys(r["task"] for r in rows):
         runs = [[r for r in rows if (r["task"], r["config"], r["errored"]) == (task, c, False)] for c in configs]
         lines.append([task, *(f"{sum(r['passed'] for r in mine)}/{len(mine)} {fmean(r['cost'] for r in mine):.2f} USD"
@@ -276,7 +312,7 @@ def report(rows):
     for c in configs:
         mine = [r for r in rows if r["config"] == c and not r["errored"]]
         means.append([c, *(f"{fmean(r[k] for r in mine):.{2 if k == 'cost' else 1}f}" if mine else "-"
-                           for k in ("cost", "turns", "blocked", "words"))])
+                           for k in ("cost", "seconds", "turns", "blocked", "words"))])
     return "\n".join([*out, grid(means)])
 
 
@@ -301,16 +337,18 @@ def run_all(args):
     print(f"runs: {out}", flush=True)
     installed = os.path.join(AGENT_DIR, PACKAGE)
     with contextlib.ExitStack() as stack:
-        configs = [("installed", installed, None)]
-        if args.ref or args.model:
+        configs = [("installed", installed, None, None)]
+        if args.ref or args.model or args.subagent_models:
             package = stack.enter_context(candidate(args.ref, root)) if args.ref else installed
-            configs.append(("+".join(filter(None, (args.ref, args.model))), package, args.model))
+            name = "+".join(filter(None, (args.ref, args.model, args.subagent_models and
+                                          os.path.basename(args.subagent_models))))
+            configs.append((name, package, args.model, args.subagent_models))
         rows = []
         for task in tasks(args.task):
             for n in range(1, args.k + 1):
-                for config, package, model in configs[::-1] if n % 2 == 0 else configs:
+                for config, package, model, models in configs[::-1] if n % 2 == 0 else configs:
                     row = {"task": os.path.basename(task), "config": config, "run": n,
-                           **run_once(task, package, model, args.timeout, root)}
+                           **run_once(task, package, model, args.timeout, root, subagent_models=models)}
                     rows.append(row)
                     with open(out, "a") as fh:
                         fh.write(json.dumps(row) + "\n")
@@ -335,10 +373,17 @@ def main(argv):
     r.add_argument("--ref")
     r.add_argument("-k", type=int, default=2)
     r.add_argument("--model")
+    r.add_argument("--subagent-models", metavar="FILE", help="JSON file of subagent models for the candidate only")
     r.add_argument("--timeout", type=int, default=RUN_TIMEOUT)
     r.add_argument("task", nargs="*")
     args = ap.parse_args(argv)
     if args.cmd == "run":
+        if args.subagent_models:   # before any paid run
+            args.subagent_models = os.path.abspath(args.subagent_models)
+            try:
+                read_models(args.subagent_models)
+            except ValueError as e:
+                ap.error(str(e))
         return run_all(args)
     bad = 0
     for task in tasks(args.task):

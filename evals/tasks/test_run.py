@@ -361,6 +361,7 @@ printf '%s' '""" + ASSISTANT % 0.25 + USER + AGENT_RESULT % (0.5, 0.5) + BLOCKED
 printf '%s' '""" + ASSISTANT % 0.5 + """' >"$PI_CODING_AGENT_DIR/sessions/--sub--/sub.jsonl"
 [ -z "$FAKE_ERROR" ] || [ "$FAKE_ERROR$leg" = firstcontinue ] || printf '%s' '""" + ERROR + """' >>"$sd/main.jsonl"
 env >"$FAKE_LOG/env"
+printf '%s\\n' "$(tr -d '\\n' <"$PI_CODING_AGENT_DIR/subagent-models.json" 2>/dev/null)" >>"$FAKE_LOG/models"
 pwd >"$FAKE_LOG/cwd"
 echo "${model:-default} $(head -n 1 "$PI_CODING_AGENT_DIR/AGENTS.md")" >>"$FAKE_LOG/rules"
 printf '%s' "$1" >"$FAKE_LOG/${leg:-prompt}"
@@ -482,6 +483,7 @@ class Usage(unittest.TestCase):
 def rows(config, task, *outcomes):
     """One row per outcome: True and False are a passed and a failed run, None an errored one."""
     return [{"task": task, "config": config, "passed": bool(o), "errored": o is None, "cost": 3.0 if o is None else 1.0,
+             "seconds": 99.0 if o is None else 10.0 + 5 * config.count("H"),
              "turns": 9 if o is None else 20 + config.count("H"), "blocked": 9 if o is None else 2, "words": 30}
             for o in outcomes]
 
@@ -508,13 +510,14 @@ class Table(unittest.TestCase):
 
     def test_the_means_of_the_counted_runs_follow_for_each_configuration(self):
         self.assertEqual([line.split() for line in run.report(self.ROWS).splitlines()[-3:]],
-                         [["mean", "per", "run", "USD", "turns", "blocked", "words"],
-                          ["installed", "1.00", "20.0", "2.0", "30.0"], ["HEAD", "1.00", "21.0", "2.0", "30.0"]])
+                         [["mean", "per", "run", "USD", "seconds", "turns", "blocked", "words"],
+                          ["installed", "1.00", "10.0", "20.0", "2.0", "30.0"],
+                          ["HEAD", "1.00", "15.0", "21.0", "2.0", "30.0"]])
 
     def test_one_configuration_alone_gets_its_means_too(self):
         self.assertEqual([line.split() for line in run.report(rows("installed", "t", True, None)).splitlines()[-2:]],
-                         [["mean", "per", "run", "USD", "turns", "blocked", "words"],
-                          ["installed", "1.00", "20.0", "2.0", "30.0"]])
+                         [["mean", "per", "run", "USD", "seconds", "turns", "blocked", "words"],
+                          ["installed", "1.00", "10.0", "20.0", "2.0", "30.0"]])
 
     def test_the_report_fits_one_terminal_width(self):
         data = []
@@ -543,7 +546,7 @@ class Comparison(unittest.TestCase):
         # 1 of 2 counted against 1 of 2: equal. Counted as a failure the candidate would be worse, 1 of 3.
         data = rows("installed", "t", True, False) + rows("HEAD", "t", True, False, None)
         self.assertIn("better on 0 tasks, worse on 0, equal on 1,", against(data))
-        self.assertEqual(run.report(data).splitlines()[-1].split(), ["HEAD", "1.00", "21.0", "2.0", "30.0"])
+        self.assertEqual(run.report(data).splitlines()[-1].split(), ["HEAD", "1.00", "15.0", "21.0", "2.0", "30.0"])
 
     def test_a_task_with_no_counted_run_in_one_configuration_is_left_out(self):
         data = (rows("installed", "t", True) + rows("HEAD", "t", None)
@@ -740,18 +743,82 @@ class RunOnce(unittest.TestCase):
         self.assertRegex(stdout, r"fix-with-test +0/2 0.75 USD +0/2 0.75 USD\n")
         self.assertIn("\nHEAD+m against installed: better on 0 tasks, worse on 0, equal on 1, sign test p = 1\n",
                       stdout)
-        self.assertRegex(stdout, r"\ninstalled +0\.75 +3\.0 +1\.0 +3\.0\nHEAD\+m +0\.75 +3\.0 +1\.0 +3\.0\n")
+        self.assertRegex(stdout, r"\ninstalled +0\.75 +\d+\.\d +3\.0 +1\.0 +3\.0\nHEAD\+m +0\.75 +\d+\.\d +3\.0 +1\.0 +3\.0\n")
 
     def test_a_model_alone_runs_the_installed_rules_with_it(self):
         _, rows = self.cli("--model", "m", "-k", "1")
         self.assertEqual([r["config"] for r in rows], ["installed", "m"])
         self.assertEqual(self.log_of("rules").splitlines(), ["default installed rules", "m installed rules"])
 
+    def models_file(self, table, name="fast.json"):
+        path = os.path.join(self.root, name)
+        put(path, json.dumps(table))
+        return path
+
+    def seen(self):
+        """The subagent models file that each pi run saw, one table per run."""
+        return [json.loads(line) if line else None for line in self.log_of("models").splitlines()]
+
+    def test_the_candidate_gets_its_own_subagent_models_laid_over_the_user_file_and_the_user_file_stays(self):
+        fast = self.models_file({"p": {"worker": {"thinking": "low"}, "verifier": {"model": "small"}}})
+        user = os.path.join(self.home, "subagent-models.json")
+        with open(user) as fh:
+            before = fh.read()
+        self.once()
+        run.run_once(TASK, self.package, timeout=60, parent=self.root, home=self.home, subagent_models=fast)
+        self.assertEqual(self.seen(), [{"p": {"worker": {"model": "q/other"}}},
+                                       {"p": {"worker": {"model": "q/other", "thinking": "low"},
+                                              "verifier": {"model": "small"}}}])
+        with open(user) as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertFalse(os.path.islink(user))
+
+    def test_with_no_user_file_the_candidate_file_is_the_whole_table(self):
+        os.remove(os.path.join(self.home, "subagent-models.json"))
+        fast = self.models_file({"p": {"verifier": {"model": "small"}}})
+        run.run_once(TASK, self.package, timeout=60, parent=self.root, home=self.home, subagent_models=fast)
+        self.assertEqual(self.seen(), [{"p": {"verifier": {"model": "small"}}}])
+
+    def test_the_fingerprint_holds_the_subagent_models_that_the_arm_ran_on(self):
+        fast = self.models_file({"anthropic": {"verifier": {"model": "claude-sonnet-5-5", "thinking": "medium"}}})
+        plain = self.once()["fingerprint"]
+        row = run.run_once(TASK, self.package, timeout=60, parent=self.root, home=self.home, subagent_models=fast)
+        self.assertEqual(plain["subagents"], {})
+        self.assertEqual(row["fingerprint"]["subagents"], {"verifier": "anthropic/claude-sonnet-5-5 medium"})
+
+    def test_the_option_runs_a_candidate_alone_or_beside_ref_and_model_and_the_summary_names_its_subagents(self):
+        fast = self.models_file({"anthropic": {"verifier": {"model": "claude-sonnet-5-5", "thinking": "medium"}}})
+        stdout, rows = self.cli("--subagent-models", fast, "-k", "1")
+        self.assertEqual([r["config"] for r in rows], ["installed", "fast.json"])
+        self.assertEqual(self.log_of("rules").splitlines(), ["default installed rules"] * 2)
+        self.assertEqual([r["fingerprint"]["subagents"] for r in rows],
+                         [{}, {"verifier": "anthropic/claude-sonnet-5-5 medium"}])
+        self.assertRegex(stdout, r"\nfast\.json: rules \w+, model anthropic/claude-opus-5-5, verifier "
+                                 r"anthropic/claude-sonnet-5-5 medium\n")
+        self.assertRegex(stdout, r"\ninstalled: rules \w+, model anthropic/claude-opus-5-5\n")
+        self.assertEqual(["anthropic" in table for table in self.seen()], [False, True])
+        stdout, rows = self.cli("--ref", "HEAD", "--model", "m", "--subagent-models", fast, "-k", "1")
+        self.assertEqual([r["config"] for r in rows], ["installed", "HEAD+m+fast.json"])
+        self.assertEqual(self.log_of("rules").splitlines()[-2:], ["default installed rules", "m # AGENTS.md"])
+        self.assertEqual(["anthropic" in table for table in self.seen()[-2:]], [False, True])
+
+    def test_an_unreadable_subagent_models_file_stops_the_run_before_any_model_runs(self):
+        bad = os.path.join(self.root, "bad.json")
+        put(bad, "[1]")
+        for path in (os.path.join(self.root, "missing.json"), bad):
+            p = subprocess.run([sys.executable, RUN, "run", "--subagent-models", path, "fix-with-test"],
+                               capture_output=True, text=True,
+                               env=dict(os.environ, PI_CODING_AGENT_DIR=self.home,
+                                        PI_TASK_EVALS_DIR=os.path.join(self.root, "runs")))
+            self.assertEqual(p.returncode, 2, p.stderr)
+            self.assertIn(path, p.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.log, "legs")))
+
     def test_with_neither_only_the_installed_configuration_runs(self):
         stdout, rows = self.cli("-k", "1")
         self.assertEqual([r["config"] for r in rows], ["installed"])
         self.assertNotIn("against", stdout)
-        self.assertRegex(stdout, r"\ninstalled +0\.75 +3\.0 +1\.0 +3\.0\n")
+        self.assertRegex(stdout, r"\ninstalled +0\.75 +\d+\.\d +3\.0 +1\.0 +3\.0\n")
 
 
 if __name__ == "__main__":

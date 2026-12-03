@@ -4,7 +4,7 @@ description: Reads code and earlier work without changing it — locates files a
 tools: read, bash, grep, find, ls, ext:pi-fff
 skills: false
 disallowed_tools: ffgrep, fffind, lsp_fix
-exclude_extensions: feedback-reminder, main-loop-guard, review-guard
+exclude_extensions: bash-guard, feedback-reminder, main-loop-guard, review-guard
 color: cyan
 ---
 

@@ -3,14 +3,13 @@
   "private": true,
   "description": "Configuración común de pi para todos sus usuarios",
   "scripts": {
-    "test": "node --test extensions/{advisor,autocorrect,max-width,shared}/*.test.ts extensions/bash-guard/guard.test.ts extensions/credentials-guard/credentials.test.ts extensions/main-loop-guard/guard.test.ts extensions/review-guard/review.test.ts extensions/subagent-models/table.test.ts extensions/subagents-panel/roster.test.ts extensions/*/*.test.mjs extensions/*/run-test.mjs docs/*.test.mjs vendor/pi-subagents/test/run-test.mjs && python3 -m unittest discover -s evals/flow && python3 -m unittest discover -s evals/tasks"
+    "test": "node --test extensions/{advisor,shared}/*.test.ts extensions/bash-guard/guard.test.ts extensions/credentials-guard/credentials.test.ts extensions/main-loop-guard/guard.test.ts extensions/review-guard/review.test.ts extensions/subagent-models/table.test.ts extensions/*/*.test.mjs extensions/*/run-test.mjs docs/*.test.mjs vendor/pi-subagents/test/run-test.mjs && python3 -m unittest discover -s evals/flow && python3 -m unittest discover -s evals/tasks"
   },
   "dependencies": {
     "@amaster.ai/pi-attachments": "^0.1.18",
     "@dietrichgebert/ponytail": "github:DietrichGebert/ponytail",
     "@ff-labs/pi-fff": "^0.11.0",
     "agent-simple-english": "0.8.0",
-    "awesome-pi-themes": "^1.2.13",
     "nanoid": "^5.1.16",
     "pi-btw": "^0.6.0",
     "pi-context-view": "^0.6.0",
@@ -27,7 +26,6 @@
       "./node_modules/@amaster.ai/pi-attachments/dist/index.js",
       "./node_modules/@dietrichgebert/ponytail/pi-extension/index.js",
       "./node_modules/@ff-labs/pi-fff/src/index.ts",
-      "./node_modules/awesome-pi-themes/extensions",
       "./node_modules/pi-btw/extensions/btw.ts",
       "./node_modules/pi-context-view/src/index.ts",
       "./node_modules/pi-mermaid/index.ts"
@@ -39,10 +37,6 @@
     ],
     "prompts": [
       "./prompts"
-    ],
-    "themes": [
-      "./themes",
-      "./node_modules/awesome-pi-themes/themes"
     ]
   }
 }

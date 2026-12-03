@@ -8,7 +8,7 @@ npm "$@"
 node <<'JS'
 const fs = require("fs");
 const path = require("path");
-const TYPES = ["extensions", "skills", "prompts", "themes"];
+const TYPES = ["extensions", "skills", "prompts"];
 const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
 const pi = Object.fromEntries(TYPES.map((type) => [type, [`./${type}`]]));
 for (const name of Object.keys(pkg.dependencies ?? {})) {

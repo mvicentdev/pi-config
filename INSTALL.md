@@ -7,8 +7,8 @@ macOS y en Linux; en Windows no, porque `install.sh` es de bash y usa enlaces si
 ## Reglas
 
 - Lo personal de `~/.pi/agent` no se sobrescribe ni se borra sin que el usuario lo apruebe:
-  `auth.json`, `settings.json`, `models.json`, `APPEND_SYSTEM.md`, `status-line.json`,
-  `max-width.json`, `autocorrect.json`, `advisor.json`, `trust.json`, sesiones y temas propios.
+  `auth.json`, `settings.json`, `models.json`, `APPEND_SYSTEM.md`, `advisor.json`,
+  `trust.json` y sesiones.
 - `sudo`, `/login` y cualquier contraseña los hace el usuario en su terminal; el agente le da el
   comando exacto y espera. Lo mismo vale para lo que haya que hacer con la cuenta de otro usuario.
 - Un commit local no necesita aprobación. El push a `main` espera el visto bueno del usuario, que antes ve los cambios de la rama.
@@ -90,8 +90,7 @@ git -C ~/.pi/agent/git/github.com/mvicentdev/pi-config status -sb   # limpio y a
 cd /tmp && pi -p --no-session "Responde solo: OK"
 ```
 
-Si el último comando falla porque no hay credenciales, el usuario abre pi y hace `/login`. La
-extensión `autocorrect` solo funciona en macOS.
+Si el último comando falla porque no hay credenciales, el usuario abre pi y hace `/login`.
 
 Informa de cada comprobación con su resultado y de lo que quede pendiente del usuario.
 

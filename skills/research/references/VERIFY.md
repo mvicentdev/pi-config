@@ -3,8 +3,8 @@
 ## Each check sees one section and never saw the draft
 
 Each check runs in a fresh context that never saw the report being written. Its brief gives the
-report's path and one section of findings. One check runs per section, all at the same time, so no
-check holds the whole report.
+report's path and one section of findings. One check runs per section that cites a source, the conflicts
+included, all at the same time, so no check holds the whole report.
 
 ## A check opens every source and judges each claim
 

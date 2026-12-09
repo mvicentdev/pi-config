@@ -12,7 +12,6 @@
     "agent-simple-english": "0.8.0",
     "nanoid": "^5.1.16",
     "pi-btw": "^0.6.0",
-    "pi-context-view": "^0.6.0",
     "pi-mermaid": "^0.3.0"
   },
   "peerDependencies": {
@@ -27,7 +26,6 @@
       "./node_modules/@dietrichgebert/ponytail/pi-extension/index.js",
       "./node_modules/@ff-labs/pi-fff/src/index.ts",
       "./node_modules/pi-btw/extensions/btw.ts",
-      "./node_modules/pi-context-view/src/index.ts",
       "./node_modules/pi-mermaid/index.ts"
     ],
     "skills": [

@@ -62,7 +62,7 @@ Siguen en `~/.pi/agent`, fuera de este repositorio.
 | Fichero | Contenido |
 |---|---|
 | `auth.json` | Credenciales |
-| `settings.json` | Tema, modelo y razonamiento por defecto, y paquetes propios |
+| `settings.json` | Modelo y razonamiento por defecto, y paquetes propios |
 | `models.json` | Modelos propios |
 | `APPEND_SYSTEM.md` | Instrucciones personales |
 | `advisor.json` | Lo que guarda la extensión `advisor` |

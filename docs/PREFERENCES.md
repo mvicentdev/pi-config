@@ -31,14 +31,31 @@ The user reads these documents to supervise the agents.
 
 The user opens each page in a browser of his own, outside any host application.
 
-- Preview content in a plain HTML file. An artifact or a host application's visual is never the way.
-- One file holds the page, with its styles and scripts inside.
-- Geist Mono sets the interface, and IBM Plex Sans sets the text to read.
+### Delivery
+
+- Preview content in one plain HTML file with its styles and scripts inside, never in an artifact or a host's visual.
+- The code is short and minimal. A page of changing content is served locally and reloads when a source changes.
+- The page keeps each choice of the user in local storage and restores it on reload.
+- Check the page at desktop width and at 390 px, in both themes, with no sideways scroll. Then give its address.
+
+### Style
+
+The style stays fixed from page to page.
+
+- Literata sets the text to read, and Geist Mono the interface and figures. The body uses three sizes at most.
 - Colours are pastel and flat, with crisp borders, rounded corners and a dotted background.
-- Light and dark themes both work, and motion respects the reduced-motion setting.
-- The code is short and minimal.
-- A page that shows content that changes is served by a local server. The server watches the sources
-  and the page reloads by itself when one changes.
-- The page keeps each choice of the user in local storage, such as the theme, the selection and the
-  reading position, and restores it on reload.
-- Give the address of the page. The user opens it.
+- Surfaces are near-neutral greys with one accent. Each text colour reaches a 4.5 to 1 contrast in both themes.
+- The main content sits on a blurred halo of the background colour, never on a flat panel. Headings stay sharp above it.
+- Light and dark themes both work. Transitions last 140 to 240 ms, ease out and respect reduced motion.
+
+### Content
+
+The content picks the components, so the layout changes from page to page.
+
+- A heading is a short, plain noun phrase, with no label, subtitle or badge around it.
+- The text teaches in a neutral register. A guide sets the context before its steps.
+- Each component earns its place through the content it shows. Generic UI patterns stay out.
+- Controls and icons replace instructions in words. A choice between options is a segmented control.
+- Several sections get a sticky bar that marks the one on screen. A table sorts and becomes cards on mobile.
+- Each element carries its finishing detail, such as syntax colours, a copy tick or a «2 de 5» counter.
+- Figures read as in speech: rounded, with words for units and ratios, and a dash for a missing value.

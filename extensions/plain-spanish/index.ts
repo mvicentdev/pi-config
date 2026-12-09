@@ -234,14 +234,21 @@ function createGatedEditTool(cwd: string, state: SessionState) {
 
 // Tope de un informe o un estado. Los demás topes (60 y 40) están en feedback-reminder/FEEDBACK.md y en lengthFeedback.
 export const MAX_REPLY_PROSE_WORDS = 120;
+// Tope de literales en código en línea por respuesta. La regla vive en feedback-reminder/FEEDBACK.md.
+export const MAX_REPLY_INLINE_CODE = 1;
 
-/** Las palabras de prosa de una respuesta. No cuentan el código, las tablas, el código en línea ni los enlaces. */
-export function proseWordCount(text: string): number {
+/** El texto de una respuesta sin los bloques de código ni las filas de tabla. */
+function withoutBlocks(text: string): string {
 	return text
 		.replace(/```[\s\S]*?(```|$)/g, " ")
 		.split("\n")
 		.filter((line) => !line.trimStart().startsWith("|"))
-		.join("\n")
+		.join("\n");
+}
+
+/** Las palabras de prosa de una respuesta. No cuentan el código, las tablas, el código en línea ni los enlaces. */
+export function proseWordCount(text: string): number {
+	return withoutBlocks(text)
 		.replace(/`[^`\n]*`/g, " ")
 		.replace(/https?:\S+/g, " ")
 		.split(/\s+/)
@@ -252,6 +259,12 @@ export function lengthFeedback(text: string): string | undefined {
 	const words = proseWordCount(text);
 	if (words <= MAX_REPLY_PROSE_WORDS) return undefined;
 	return `Tu respuesta anterior tenía ${words} palabras de prosa. El tope es ${MAX_REPLY_PROSE_WORDS} para un informe o un estado, 60 para trabajo terminado y 40 para una respuesta a una pregunta. Recorta la siguiente.`;
+}
+
+export function inlineCodeFeedback(text: string): string | undefined {
+	const count = withoutBlocks(text).match(/`[^`\n]+`/g)?.length ?? 0;
+	if (count <= MAX_REPLY_INLINE_CODE) return undefined;
+	return `Tu respuesta anterior tenía ${count} literales en código en línea. El máximo es uno, para un literal que el usuario copia. Describe lo demás por lo que hace, o reúne los literales en un bloque.`;
 }
 
 function updateReplyState(state: SessionState, ctx: ExtensionContext, text?: string, final = false): void {
@@ -265,6 +278,7 @@ function updateReplyState(state: SessionState, ctx: ExtensionContext, text?: str
 	const feedback = [
 		hard.length > 0 ? formatViolations("Infracciones de escritura en tu respuesta anterior", hard) : undefined,
 		final ? lengthFeedback(text) : undefined,
+		final ? inlineCodeFeedback(text) : undefined,
 	].filter((part) => part !== undefined);
 	if (feedback.length > 0) state.pendingReplyFeedback = feedback.join("\n\n");
 	if (!ctx.hasUI) return;

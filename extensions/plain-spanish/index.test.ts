@@ -5,7 +5,15 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import plainSpanish, { createGatedWriteTool, lengthFeedback, MAX_REPLY_PROSE_WORDS, proseWordCount, type SessionState } from "./index.ts";
+import plainSpanish, {
+	createGatedWriteTool,
+	inlineCodeFeedback,
+	lengthFeedback,
+	MAX_REPLY_INLINE_CODE,
+	MAX_REPLY_PROSE_WORDS,
+	proseWordCount,
+	type SessionState,
+} from "./index.ts";
 
 const LONG = "This sentence is far too long because it keeps adding one more word after another word until it holds many more than the twenty five words that the rule allows.";
 const state: SessionState = { config: {}, enabled: true, ready: true, pendingWarnings: new Map() };
@@ -241,6 +249,47 @@ test("el aviso de longitud nombra los tres topes de 120, 60 y 40 palabras", () =
 		lengthFeedback(words),
 		"Tu respuesta anterior tenía 121 palabras de prosa. El tope es 120 para un informe o un estado, 60 para trabajo terminado y 40 para una respuesta a una pregunta. Recorta la siguiente.",
 	);
+});
+
+test("una respuesta final con dos literales en código en línea deja un aviso para el turno siguiente", async () => {
+	assert.equal(MAX_REPLY_INLINE_CODE, 1);
+	assert.match(inlineCodeFeedback("Usa `uno` y `dos`.") ?? "", /tenía 2 literales/);
+	const { handlers, ctx } = await startSession(await scratchDir());
+	await handlers.turn_end({ message: { role: "assistant", content: [{ type: "text", text: "Mira `uno`, `dos` y `tres`." }] } }, ctx);
+	const result = await handlers.context({ messages: [] }, ctx);
+	assert.equal(result.messages.length, 1);
+	assert.equal(result.messages[0].customType, "plain-spanish-reply-feedback");
+	assert.ok(result.messages[0].content.includes("Tu respuesta anterior tenía 3 literales en código en línea."));
+	await handlers.turn_end({ message: { role: "assistant", content: [{ type: "text", text: "Mira `uno`, `dos`." }, { type: "toolCall" }] } }, ctx);
+	assert.equal(await handlers.context({ messages: [] }, ctx), undefined);
+});
+
+test("cero o un literal en código en línea no dan aviso, ni los de un bloque o una fila de tabla", async () => {
+	assert.equal(inlineCodeFeedback("Sin ningún literal."), undefined);
+	assert.equal(inlineCodeFeedback("Copia `uno`."), undefined);
+	const reply = "Copia `uno`.\n\n```bash\necho `dos` `tres`\n```\n\n| a | b |\n|---|---|\n| `cuatro` | `cinco` |\n";
+	assert.equal(inlineCodeFeedback(reply), undefined);
+	const { handlers, ctx } = await startSession(await scratchDir());
+	await handlers.turn_end({ message: { role: "assistant", content: [{ type: "text", text: reply }] } }, ctx);
+	assert.equal(await handlers.context({ messages: [] }, ctx), undefined);
+});
+
+test("el aviso de literales tiene el texto fijado, con el número interpolado", () => {
+	assert.equal(
+		inlineCodeFeedback("`a` `b` `c`"),
+		"Tu respuesta anterior tenía 3 literales en código en línea. El máximo es uno, para un literal que el usuario copia. Describe lo demás por lo que hace, o reúne los literales en un bloque.",
+	);
+});
+
+test("una respuesta que pasa el tope de palabras y el de literales recibe los dos avisos", async () => {
+	const text = `${LONG_REPLY}\n\nMira \`uno\` y \`dos\`.`;
+	const { handlers, ctx } = await startSession(await scratchDir());
+	await handlers.turn_end({ message: { role: "assistant", content: [{ type: "text", text }] } }, ctx);
+	const result = await handlers.context({ messages: [] }, ctx);
+	assert.equal(result.messages.length, 1);
+	assert.equal(result.messages[0].content, `${lengthFeedback(text)}\n\n${inlineCodeFeedback(text)}`);
+	assert.ok(result.messages[0].content.includes("palabras de prosa"));
+	assert.ok(result.messages[0].content.includes("2 literales"));
 });
 
 test("el texto junto a una herramienta no cuenta para el tope de palabras", async () => {

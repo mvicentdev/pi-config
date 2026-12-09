@@ -274,6 +274,13 @@ test("cero o un literal en código en línea no dan aviso, ni los de un bloque o
 	assert.equal(await handlers.context({ messages: [] }, ctx), undefined);
 });
 
+test("un literal con delimitador doble que lleva una comilla invertida cuenta como uno", () => {
+	assert.equal(inlineCodeFeedback("Usa ``a `b` c`` aquí."), undefined);
+	assert.match(inlineCodeFeedback("``a `b` c`` y `d`") ?? "", /tenía 2 literales/);
+	assert.equal(inlineCodeFeedback("Un par vacío `` no cuenta."), undefined);
+	assert.equal(inlineCodeFeedback("Uno `a` y ``"), undefined);
+});
+
 test("el aviso de literales tiene el texto fijado, con el número interpolado", () => {
 	assert.equal(
 		inlineCodeFeedback("`a` `b` `c`"),

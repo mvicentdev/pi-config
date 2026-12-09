@@ -262,7 +262,8 @@ export function lengthFeedback(text: string): string | undefined {
 }
 
 export function inlineCodeFeedback(text: string): string | undefined {
-	const count = withoutBlocks(text).match(/`[^`\n]+`/g)?.length ?? 0;
+	// Un literal abre con una tanda de N comillas invertidas y cierra con la siguiente tanda de exactamente N, en la misma línea.
+	const count = withoutBlocks(text).match(/(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)/g)?.length ?? 0;
 	if (count <= MAX_REPLY_INLINE_CODE) return undefined;
 	return `Tu respuesta anterior tenía ${count} literales en código en línea. El máximo es uno, para un literal que el usuario copia. Describe lo demás por lo que hace, o reúne los literales en un bloque.`;
 }

@@ -12,7 +12,7 @@ const DIRECTORY = dirname(fileURLToPath(import.meta.url));
 export const FEEDBACK = readFileSync(join(DIRECTORY, "FEEDBACK.md"), "utf8").trim().replaceAll("{dir}", DIRECTORY);
 
 export const REMINDER =
-	"<system-reminder>Reply in Castilian Spanish and apply the Feedback rules of your instructions: the answer first, each fact once, plain words, and at most 40 words of prose for an answer or a question, 60 for finished work or a request for go and 120 for any other report.</system-reminder>";
+	"<system-reminder>Reply in Castilian Spanish and apply the Feedback rules of your instructions: the answer first, each fact once, one fact per sentence, plain words, and at most 40 words of prose for an answer or a question, 60 for finished work or a request for go and 120 for any other report.</system-reminder>";
 
 export default function feedbackReminder(pi: ExtensionAPI) {
 	pi.on("before_agent_start", (event) => ({ systemPrompt: `${event.systemPrompt}\n\n${FEEDBACK}` }));

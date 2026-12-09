@@ -17,6 +17,18 @@ test("añade FEEDBACK.md al prompt de sistema sin perder el original", () => {
 	assert.equal(result.systemPrompt, `Prompt base\n\n${FEEDBACK}`);
 });
 
+test("el prompt de sistema lleva la línea de un hecho por frase tras la de cada hecho una vez", () => {
+	const result = loadExtension().get("before_agent_start")({ systemPrompt: "Prompt base" });
+	const once = "- Give each needed fact once. Cut each sentence that restates an earlier one or a value a block shows.\n";
+	const line =
+		"- Each sentence states one fact. A second fact shares it only as the reason, the condition, the consequence or the contrast of the first.\n";
+	assert.ok(result.systemPrompt.includes(once + line));
+});
+
+test("el recordatorio nombra un hecho por frase", () => {
+	assert.ok(REMINDER.includes("each fact once, one fact per sentence, plain words,"));
+});
+
 test("resuelve {dir} a un directorio real que contiene CODE-ANSWERS.md", () => {
 	assert.ok(!FEEDBACK.includes("{dir}"));
 	const [, directory] = FEEDBACK.match(/`([^`]+)\/CODE-ANSWERS\.md`/) ?? [];

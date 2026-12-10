@@ -297,9 +297,12 @@ TMP_MD = re.compile(r"^/(?:private/)?tmp/[^/\s]+/[^\s]*\.md$")
 ARTIFACTS = ".agents/artifacts/"
 WORK_NOTES = {"notes.md", "register.md"}
 NOTES_NAME = re.compile(r"(?:notes|notas|plan|handoff)\.md$", re.I)
-# A work file of the main loop that is no change: a note right inside /tmp/<work>/, or a vault note such as a specification.
+# A work file of the main loop that is no change: a note right inside /tmp/<work>/.
 TMP_WORK_FILE = re.compile(r"^/(?:private/)?tmp/[^/]+/(?:[^/]*(?:notes|notas|plan|handoff|design|register|spec)\.md)$", re.I)
+# The folders of a vault, where the specifications live. A skills/ or docs/ path is never one.
 VAULT_AREAS = {"specs", ".specs", "research", "logbook", "assets", ".obsidian"}
+WORKTREE_PATH = re.compile(r"git worktree add\s+(?:-\S+\s+(?:\S+\s+)?)*([^\s-]\S*)")
+ABSOLUTE_PATH = re.compile(r"(?<![\w.~])/[\w.\-/]+")
 REDIRECT_TMP = re.compile(r"(?:cat|tee|printf|echo)[^|;&\n]*?>>?\s*['\"]?(/tmp/[^/\s'\"]+/[^\s'\"]*\.md)")
 REDIRECT_ART = re.compile(r"(?:cat|tee|printf|echo)[^|;&\n]*?>>?\s*['\"]?([^\s'\"]*\.agents/artifacts/[^\s'\"]*\.md)")
 
@@ -379,12 +382,30 @@ def is_notes_path(p, cwd, reading):
     return bool(TMP_MD.match(p)) and (not reading or bool(NOTES_NAME.search(p)))
 
 
-def is_change_edit(p, cwd):
-    """An edit or write of the main loop that builds a change: not its notes, register, design or specification."""
+def checkout_roots(calls, cwd):
+    """The session directory and each worktree the session created or launched an agent in."""
+    roots = [os.path.normpath(cwd)] if cwd else []
+    for x in calls:
+        args = x["args"]
+        if x["name"] == "Agent" and args.get("cwd"):
+            roots.append(os.path.normpath(str(args["cwd"])))
+        elif x["name"] == "bash" and WORKTREE_CREATE.search(args.get("command", "") or ""):
+            cmd = args.get("command", "") or ""
+            found = WORKTREE_PATH.findall(cmd) or ABSOLUTE_PATH.findall(cmd)
+            roots += [os.path.normpath(os.path.join(cwd or "/", f)) for f in found]
+    return roots
+
+
+def is_change_edit(p, cwd, roots):
+    """An edit or write of the main loop that builds a change: a file inside a repository checkout that is no
+    note, register or specification. A file in a /tmp/<work>/ scratch directory is none."""
     path = lookup_target(dict(path=p), cwd)
     parts = path.split("/")
-    return bool(path) and not (work_note(parts) or in_artifacts(parts) or TMP_WORK_FILE.match(path)
-                               or VAULT_AREAS.intersection(parts))
+    if not path or work_note(parts) or in_artifacts(parts) or TMP_WORK_FILE.match(path):
+        return False
+    if not any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots):
+        return False
+    return in_rule_area(parts) or "docs" in parts or not VAULT_AREAS.intersection(parts)
 
 
 def is_notes_redirect(cmd, cwd):
@@ -451,9 +472,10 @@ def script_answers(ev, cwd=None):
     new_workers = [x for x in workers if not x["args"].get("resume")]
     pos = {id(x): i for i, x in enumerate(ev)}
     first_worker_report = next((x for x in ev if x["kind"] == "report" and x.get("type") == "worker"), None)
-    # A change with no worker: the main loop edits a file that is no note, design or specification.
+    # A change with no worker: the main loop edits a file of a checkout that is no note, design or specification.
+    roots = checkout_roots(calls, cwd)
     main_edit = next((x for x in calls if x["name"] in ("write", "edit")
-                      and is_change_edit(x["args"].get("path", "") or "", cwd)), None)
+                      and is_change_edit(x["args"].get("path", "") or "", cwd, roots)), None)
     out = {}
 
     # O19: each read, grep, find or ls of the main loop reaches only what it reads without a subagent.
@@ -523,7 +545,7 @@ def script_answers(ev, cwd=None):
         for x in calls:
             a = x["args"]
             p = a.get("path", "") or ""
-            if x["name"] in ("write", "edit") and is_notes_path(p, cwd, False) and not is_change_edit(p, cwd):
+            if x["name"] in ("write", "edit") and is_notes_path(p, cwd, False) and not is_change_edit(p, cwd, roots):
                 found.append(x["id"])
             elif x["name"] == "read" and is_notes_path(p, cwd, True):
                 found.append(x["id"])

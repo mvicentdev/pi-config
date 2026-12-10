@@ -19,6 +19,11 @@ Your prompt names the rules, skills and documents that say how to work. Read the
 - Bash runs git, builds and tests.
 - Never commit, push, tag or open a merge request.
 
+## Review
+
+Before you report, review your own diff as the Review step will. Each line answers the request,
+and no rule, name or copy elsewhere is left stale.
+
 ## Report
 
 - When the assignment asks for a design, the report is that design, and the lines below then cover

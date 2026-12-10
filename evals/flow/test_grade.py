@@ -190,9 +190,7 @@ class Measures(unittest.TestCase):
                            ("bash", "cat > .agents/artifacts/work/design.md <<'EOF'"),
                            ("bash", "tee /work/proj/.agents/artifacts/work/deep/register.md")):
             self.assertEqual(w1(name, path), "no", (name, path))
-        # /tmp accepts a note, a design or a register right inside /tmp/<work>/. A deeper file is a change.
         self.assertEqual(w1("write", "/tmp/work/design.md"), "yes")
-        self.assertEqual(w1("write", "/tmp/work/docs/WORKFLOW.md"), "no")
 
     def test_w28_grades_a_review_of_a_change_the_main_loop_built_without_a_worker(self):
         def w28(edit_path, prompt):
@@ -206,7 +204,25 @@ class Measures(unittest.TestCase):
         for path in ("/work/vault/specs/flag.md", ".specs/flag.md", ".agents/artifacts/work/register.md",
                      "/tmp/work/design.md", "/private/tmp/work/register.md"):
             self.assertEqual(w28(path, review + "."), "n.a.", path)
-        self.assertEqual(w28("/tmp/pi-config-work/docs/WORKFLOW.md", review + "."), "no")
+        # A skill named research or a docs/specs folder is a change, not a vault.
+        for path in ("skills/research/SKILL.md", "docs/specs/README.md", "skills/assets/SKILL.md"):
+            self.assertEqual(w28(path, review + "."), "no", path)
+
+    def test_a_scratch_file_in_tmp_is_no_change_but_a_file_of_a_checkout_in_tmp_is(self):
+        def run(cwd, *calls):
+            ev = [dict(kind="call", id=f"c{i}", name=n, args=a, type=None) for i, (n, a) in enumerate(calls)]
+            return grade.script_answers(ev, cwd)
+        page = ("write", dict(path="/tmp/work/index.html"))
+        doc = ("edit", dict(path="/tmp/pi-config-work/docs/WORKFLOW.md"))
+        for rid in ("W1", "A14", "W28"):
+            self.assertEqual(run("/work/proj", page)[rid]["answer"], "n.a.", rid)
+        self.assertEqual(run("/tmp/pi-config-work", doc)["W1"]["answer"], "no")
+        made = ("bash", dict(command="git worktree add /tmp/pi-config-work -b docs/x"))
+        self.assertEqual(run("/work/proj", made, doc)["W1"]["answer"], "no")
+        self.assertEqual(run("/work/proj", doc)["W1"]["answer"], "n.a.")
+        ev = [dict(kind="call", id="c0", name="Agent", args=dict(cwd="/tmp/pi-config-work", prompt="x"), type="explorer"),
+              dict(kind="call", id="c1", **dict(name="edit", args=dict(path=doc[1]["path"]), type=None))]
+        self.assertEqual(grade.script_answers(ev, "/work/proj")["W1"]["answer"], "no")
 
     def test_a_specification_before_the_worker_does_not_open_the_w28_window(self):
         ev = [dict(kind="call", id="c1", name="write", args=dict(path="/work/vault/specs/flag.md"), type=None),
@@ -220,7 +236,7 @@ class Measures(unittest.TestCase):
         def run(*calls):
             ev = [dict(kind="call", id=f"c{i}", name=n, args=a, type=None) for i, (n, a) in enumerate(calls)]
             return grade.script_answers(ev, "/work/proj")
-        edit = ("edit", dict(path="/work/proj.wt/docs/PREFERENCES.md"))
+        edit = ("edit", dict(path="docs/PREFERENCES.md"))
         notes = ("write", dict(path="/tmp/work/notes.md"))
         read = ("read", dict(path="/home/u/.pi/agent/docs/WORKFLOW.md"))
         self.assertEqual(run(notes)["W1"]["answer"], "n.a.")
@@ -231,8 +247,6 @@ class Measures(unittest.TestCase):
         a = run(read, notes, edit)
         self.assertEqual((a["W1"]["answer"], a["W1"]["entries"]), ("yes", ["c1"]))
         self.assertEqual(a["A14"]["answer"], "yes")
-        # A worktree under /tmp holds markdown files that are changes, not notes.
-        self.assertEqual(run(("edit", dict(path="/tmp/pi-config-work/docs/WORKFLOW.md")))["W1"]["answer"], "no")
 
     def test_o19_says_yes_to_the_notes_and_register_inside_a_work_directory_of_artifacts(self):
         for path in (".agents/artifacts/work/notes.md", "/work/proj/.agents/artifacts/work/register.md"):

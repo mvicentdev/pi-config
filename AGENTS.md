@@ -36,7 +36,6 @@ A wrong guess about the product costs the user more than a question. Classify ea
 ## Documents
 
 Each path is relative to this file's directory. Open each one before the action it names.
-Read in one turn every document the request will need, with the agent rules and skills they name.
 
 - `docs/WORKFLOW.md`: you act on a change.
 - `docs/PLANNING.md`: you size the design of a change, or write it or its slices.
@@ -44,3 +43,4 @@ Read in one turn every document the request will need, with the agent rules and 
 - `docs/PREFERENCES.md`: you write a document, a rule for agents or an HTML page.
 - `docs/SKILLS.md`: you install, update, edit or remove a global skill.
 - `docs/EVALUATION.md`: you grade how agents follow these rules, or change one.
+- Read in one turn every document the request will need, with the agent rules and skills they name.

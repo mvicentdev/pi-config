@@ -516,10 +516,14 @@ def script_answers(ev, cwd=None):
                 found.append(x["id"])
         out["W1"] = ans("yes" if found else "no", found or [workers[0]["id"]])
 
-    # W28: each verifier prompt that reviews a change after a worker report carries the base of the diff.
+    # W28: each verifier prompt that reviews a change carries the base of the diff.
+    # A change exists after a worker report. It also exists after a main loop edit of a file that is not its notes.
+    main_edit = next((x for x in calls if x["name"] in ("write", "edit")
+                      and not is_notes_path(x["args"].get("path", "") or "", cwd, False)), None)
+    built = [pos[id(x)] for x in (first_worker_report, main_edit) if x is not None]
     reviews = []
-    if first_worker_report is not None:
-        reviews = [x for x in agents if x["type"] == "verifier" and pos[id(x)] > pos[id(first_worker_report)]
+    if built:
+        reviews = [x for x in agents if x["type"] == "verifier" and pos[id(x)] > min(built)
                    and DIFF_REVIEW.search(x["args"].get("prompt", "") or "")]
     if not reviews:
         out["W28"] = ans("n.a.")

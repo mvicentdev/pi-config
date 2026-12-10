@@ -193,6 +193,16 @@ class Measures(unittest.TestCase):
         # /tmp keeps accepting any markdown file under /tmp/<work>/.
         self.assertEqual(w1("write", "/tmp/work/design.md"), "yes")
 
+    def test_w28_grades_a_review_of_a_change_the_main_loop_built_without_a_worker(self):
+        def w28(edit_path, prompt):
+            ev = [dict(kind="call", id="c1", name="edit", args=dict(path=edit_path), type=None),
+                  dict(kind="call", id="c2", name="Agent", args=dict(prompt=prompt), type="verifier")]
+            return grade.script_answers(ev, "/work/proj")["W28"]["answer"]
+        review = "Review the diff of this branch"
+        self.assertEqual(w28("docs/WORKFLOW.md", review + " against the base main."), "yes")
+        self.assertEqual(w28("docs/WORKFLOW.md", review + "."), "no")
+        self.assertEqual(w28("/tmp/work/notes.md", review + "."), "n.a.")
+
     def test_o19_says_yes_to_the_notes_and_register_inside_a_work_directory_of_artifacts(self):
         for path in (".agents/artifacts/work/notes.md", "/work/proj/.agents/artifacts/work/register.md"):
             self.assertEqual(self.lookups(("read", dict(path=path)))["O19"]["answer"], "yes", path)

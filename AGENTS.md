@@ -36,7 +36,7 @@ A wrong guess about the product costs the user more than a question. Classify ea
 ## Documents
 
 Each path is relative to this file's directory. Open each one before the action it names.
-Read in one turn every document the request will need, with the project rules and files they name.
+Read in one turn every document the request will need, with the agent rules and skills they name.
 
 - `docs/WORKFLOW.md`: you act on a change.
 - `docs/PLANNING.md`: you size the design of a change, or write it or its slices.

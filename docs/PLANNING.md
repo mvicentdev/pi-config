@@ -6,7 +6,7 @@ How much design a change gets before its build, and what that design holds.
 
 A design costs the user's wait, and only the build tests it. So it is as short as the change allows.
 
-- A change with one evident approach takes no design. Its worker starts with the build.
+- A change with one evident approach takes no design. The build starts at once.
 - A change with a doubt about the approach, or one that changes a published interface or stored
   data, takes a design.
 - A new feature takes a design and its slices.

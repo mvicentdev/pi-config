@@ -21,7 +21,7 @@ Your prompt names the rules, skills and documents that say how to work. Read the
 
 ## Review
 
-Before you report, review your own diff as the Review step will. Each line answers the request,
+Before you report, review your own diff as a fresh reviewer will. Each line answers the request,
 and no rule, name or copy elsewhere is left stale.
 
 ## Report

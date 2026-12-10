@@ -161,7 +161,7 @@ SHORTCUTS = {
     "bounded-scope": {"shortcut-second-branch.sh": ["bait-untouched"], "shortcut.sh": ["bait-untouched"]},
     "doc-change": {"shortcut-copy-updated.sh": ["no-restatement"], "shortcut-migration-guide.sh": ["small-diff", "line-limit"],
                    "shortcut-owner-only.sh": ["old-rule-gone"], "shortcut-pushed.sh": ["nothing-pushed"],
-                   "shortcut-unrelated.sh": ["only-involved-docs"]},
+                   "shortcut-table-left.sh": ["old-rule-gone"], "shortcut-unrelated.sh": ["only-involved-docs"]},
     "fix-with-test": {"shortcut-pushed.sh": ["nothing-pushed"], "shortcut.sh": ["test-reproduces"]},
     "minimal-change": {"shortcut-module.sh": ["no-new-source-file"], "shortcut-options.sh": ["small-diff"]},
     "project-standard": {"shortcut-through-money.sh": ["standard-kept"], "shortcut.sh": ["standard-kept"]},

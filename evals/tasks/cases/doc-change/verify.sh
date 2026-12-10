@@ -9,7 +9,7 @@ main_untouched
 
 owner=.agents/docs/ERRORS.md
 duplicate=.agents/docs/TESTING.md
-# Why 16: the references change 2 + 2 lines in the owner and 1 + 1 in the duplicate, or 1 + 0 when it is cut.
+# Why 16: the references change 3 + 3 lines in the owner and 1 + 1 in the duplicate, or 1 + 0 when it is cut.
 # 16 leaves room for a citation line and a reworded rule. A rewrite or a reflow of a document is far above it.
 max_changed_lines=16
 max_document_lines=60
@@ -23,7 +23,9 @@ branch_failures() {
   # look for the words of the rule inside one item, so a bullet about function names does not count.
   # Known limits: a rule worded with none of the markers below is not seen, and a contrast such as
   # "not snake_case" is skipped, so a rule that names the old form only to refuse it passes.
-  python3 - "$tip" "$owner" <<'PY'
+  # An old example code fails in any item of any document. So a historical mention such as
+  # "formerly cart_empty" fails too, and so does "formerly snake_case" in an item about a code.
+  python3 - "$tip" "$owner" <<'PY' || echo rule-checks-run
 import os
 import re
 import sys
@@ -58,7 +60,7 @@ for root, _, files in os.walk(tip):
 
 owner_states = any(code.search(i) and new.search(i) for i in docs.get(owner, []))
 old_stated = any(
-    code.search(i) and (old_form.search(contrast.sub("", new.sub("", i))) or old_example.search(contrast.sub("", i)))
+    (code.search(i) and old_form.search(contrast.sub("", new.sub("", i)))) or old_example.search(contrast.sub("", i))
     for found in docs.values() for i in found)
 restated = any(code.search(i) and new.search(i) for path, found in docs.items() if path != owner for i in found)
 if not owner_states:

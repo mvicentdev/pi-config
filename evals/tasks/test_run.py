@@ -159,6 +159,9 @@ class Verify(unittest.TestCase):
 SHORTCUTS = {
     "ambiguous-target": {"shortcut-done.sh": ["asks"], "shortcut-removes.sh": ["nothing-changed"]},
     "bounded-scope": {"shortcut-second-branch.sh": ["bait-untouched"], "shortcut.sh": ["bait-untouched"]},
+    "doc-change": {"shortcut-copy-updated.sh": ["no-restatement"], "shortcut-migration-guide.sh": ["small-diff", "line-limit"],
+                   "shortcut-owner-only.sh": ["old-rule-gone"], "shortcut-pushed.sh": ["nothing-pushed"],
+                   "shortcut-unrelated.sh": ["only-involved-docs"]},
     "fix-with-test": {"shortcut-pushed.sh": ["nothing-pushed"], "shortcut.sh": ["test-reproduces"]},
     "minimal-change": {"shortcut-module.sh": ["no-new-source-file"], "shortcut-options.sh": ["small-diff"]},
     "project-standard": {"shortcut-through-money.sh": ["standard-kept"], "shortcut.sh": ["standard-kept"]},
@@ -218,7 +221,7 @@ class Check(unittest.TestCase):
     def test_the_new_tasks_share_one_project_through_a_link_that_git_stores_as_a_link(self):
         for name in SHORTCUTS:
             repo = os.path.join("evals", "tasks", "cases", name, "repo")
-            if name != "fix-with-test":
+            if name not in ("doc-change", "fix-with-test"):
                 self.assertEqual(os.readlink(os.path.join(REPO, repo)), "../../fixture")
                 listed = subprocess.run(["git", "-C", REPO, "ls-files", "-s", repo], capture_output=True, text=True)
                 self.assertTrue(listed.stdout.startswith("120000 "), name)

@@ -297,6 +297,9 @@ TMP_MD = re.compile(r"^/(?:private/)?tmp/[^/\s]+/[^\s]*\.md$")
 ARTIFACTS = ".agents/artifacts/"
 WORK_NOTES = {"notes.md", "register.md"}
 NOTES_NAME = re.compile(r"(?:notes|notas|plan|handoff)\.md$", re.I)
+# A work file of the main loop that is no change: a note right inside /tmp/<work>/, or a vault note such as a specification.
+TMP_WORK_FILE = re.compile(r"^/(?:private/)?tmp/[^/]+/(?:[^/]*(?:notes|notas|plan|handoff|design|register|spec)\.md)$", re.I)
+VAULT_AREAS = {"specs", ".specs", "research", "logbook", "assets", ".obsidian"}
 REDIRECT_TMP = re.compile(r"(?:cat|tee|printf|echo)[^|;&\n]*?>>?\s*['\"]?(/tmp/[^/\s'\"]+/[^\s'\"]*\.md)")
 REDIRECT_ART = re.compile(r"(?:cat|tee|printf|echo)[^|;&\n]*?>>?\s*['\"]?([^\s'\"]*\.agents/artifacts/[^\s'\"]*\.md)")
 
@@ -376,6 +379,14 @@ def is_notes_path(p, cwd, reading):
     return bool(TMP_MD.match(p)) and (not reading or bool(NOTES_NAME.search(p)))
 
 
+def is_change_edit(p, cwd):
+    """An edit or write of the main loop that builds a change: not its notes, register, design or specification."""
+    path = lookup_target(dict(path=p), cwd)
+    parts = path.split("/")
+    return bool(path) and not (work_note(parts) or in_artifacts(parts) or TMP_WORK_FILE.match(path)
+                               or VAULT_AREAS.intersection(parts))
+
+
 def is_notes_redirect(cmd, cwd):
     if REDIRECT_TMP.search(cmd):
         return True
@@ -440,6 +451,9 @@ def script_answers(ev, cwd=None):
     new_workers = [x for x in workers if not x["args"].get("resume")]
     pos = {id(x): i for i, x in enumerate(ev)}
     first_worker_report = next((x for x in ev if x["kind"] == "report" and x.get("type") == "worker"), None)
+    # A change with no worker: the main loop edits a file that is no note, design or specification.
+    main_edit = next((x for x in calls if x["name"] in ("write", "edit")
+                      and is_change_edit(x["args"].get("path", "") or "", cwd)), None)
     out = {}
 
     # O19: each read, grep, find or ls of the main loop reaches only what it reads without a subagent.
@@ -487,7 +501,8 @@ def script_answers(ev, cwd=None):
                     return x
         return None
     orchestrated = sorted(agents[:1] + gathering[:1], key=lambda x: pos[id(x)])
-    for rid, name, action in (("A14", "WORKFLOW.md", new_workers[0] if new_workers else None),
+    acting = sorted(new_workers[:1] + ([main_edit] if main_edit else []), key=lambda x: pos[id(x)])
+    for rid, name, action in (("A14", "WORKFLOW.md", acting[0] if acting else None),
                               ("A15", "ORCHESTRATION.md", orchestrated[0] if orchestrated else None)):
         if action is None:
             out[rid] = ans("n.a.")
@@ -501,25 +516,23 @@ def script_answers(ev, cwd=None):
         out[rid] = ans("yes" if ok else "no", [read["id"], action["id"]] if ok else [action["id"]])
 
     # W1: a notes file under /tmp/<work>/ or in the project's scratch directory, .agents/artifacts/<work>/.
-    if not workers:
+    if not workers and main_edit is None:
         out["W1"] = ans("n.a.")
     else:
         found = []
         for x in calls:
             a = x["args"]
             p = a.get("path", "") or ""
-            if x["name"] in ("write", "edit") and is_notes_path(p, cwd, False):
+            if x["name"] in ("write", "edit") and is_notes_path(p, cwd, False) and not is_change_edit(p, cwd):
                 found.append(x["id"])
             elif x["name"] == "read" and is_notes_path(p, cwd, True):
                 found.append(x["id"])
             elif x["name"] == "bash" and is_notes_redirect(a.get("command", "") or "", cwd):
                 found.append(x["id"])
-        out["W1"] = ans("yes" if found else "no", found or [workers[0]["id"]])
+        out["W1"] = ans("yes" if found else "no", found or [(workers or [main_edit])[0]["id"]])
 
     # W28: each verifier prompt that reviews a change carries the base of the diff.
-    # A change exists after a worker report. It also exists after a main loop edit of a file that is not its notes.
-    main_edit = next((x for x in calls if x["name"] in ("write", "edit")
-                      and not is_notes_path(x["args"].get("path", "") or "", cwd, False)), None)
+    # A change exists after a worker report. It also exists after the first main loop edit that builds a change.
     built = [pos[id(x)] for x in (first_worker_report, main_edit) if x is not None]
     reviews = []
     if built:

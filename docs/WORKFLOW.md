@@ -29,8 +29,8 @@ Two workers that share a file undo each other's work, so each one gets its own w
 
 - Size the design first.
 - One `worker` takes the work by default. Up to five take tasks that share no file and no contract.
-- A change to markdown files of agent rules and skills alone takes no worker. The main loop creates
-  the worktree and branch a worker would get, and takes the worker's part everywhere but Check and Review.
+- A change that touches only markdown files of agent rules and skills the main loop may read takes no
+  worker. The main loop creates the worktree and branch a worker would get, and takes the worker's part.
 - Tasks that depend on one another go to one worker, resumed for each next task.
 - Create one worktree per worker, on a branch forked from the parent branch, where the task started.
 - Use the repository's own worktree command and branch rules when it ships them.
@@ -40,21 +40,22 @@ Two workers that share a file undo each other's work, so each one gets its own w
 - Before a parallel launch, write to the notes file the names, interfaces and form the workers share.
 - Open the register, `register.md`, beside the notes file: one line per thing the flow creates.
 
-Done when any design is approved, each task has its assignment and the register lists each worktree and branch.
+Done when any design is approved, each task is written down, and the register lists each worktree and branch.
 
 ## 4. Build
 
 A test written after the code proves only what the code already does.
 
-- The worker's prompt lists each acceptance criterion and names the notes file. It has the worker
-  review its diff as Review will. Each line answers the request, and no rule, name or copy elsewhere is left stale.
+- The worker's prompt lists each acceptance criterion and names the notes file.
+- The prompt also has the worker review its diff as Review will before it reports. Each line answers the
+  request, and no rule, name or copy elsewhere is left stale.
 - Each behaviour leaves a test of its real use. A fix's test or run takes the user's failing path.
 - Each process starts tethered to its worktree.
 - With a specification, the worker writes one test per criterion and sees it fail before the code.
 - Those tests stay as written. The worker reports any change to them, and it is reviewed apart.
 - An open product decision stops the worker. The user's answer joins the decisions, and work goes on.
 
-Done when each report gives the failing run of each criterion test and what the worker started.
+Done when a report or the notes file gives the failing run of each criterion test and what was started.
 
 ## 5. Check
 
@@ -88,7 +89,7 @@ Repeated attempts cost more than the user's guidance, so they have a limit.
 - Two corrections follow the first attempt. The failures of Check and Review count together.
 - A correction the user asks for and a new product decision stay out of that count.
 - After the second failed correction, commit the work as it stands on its branch, unpublished.
-- Write the failure report in a note beside the specification, or to the user. Then remove the worktree and processes.
+- Write the failure report beside the specification, or to the user. Then remove the worktree and processes.
 - The user chooses: another correction with guidance, the user's own hands or discard.
 
 Done when the failed step passes, or the user has chosen.
@@ -100,8 +101,7 @@ The user answers for what is published.
 - The `review-guard` extension refuses a push, a merge request or a merge into the default branch
   until a user message follows the last change.
 - Ask for the go in the form the `feedback-reminder` extension sets. The destination is the parent
-  branch, unless the user names another.
-- Ask only once each criterion has its evidence or is a manual check.
+  branch, unless the user names another. Ask only once each criterion has its evidence or is a manual check.
 - After the go, merge the branch into the destination and push it, unless the user keeps it local.
   The project's merge request skill does it when the project has one.
 - A correction the user asks for resumes the same worker. Check runs again, and Review covers the fix.

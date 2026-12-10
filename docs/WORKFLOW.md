@@ -29,6 +29,8 @@ Two workers that share a file undo each other's work, so each one gets its own w
 
 - Size the design first.
 - One `worker` takes the work by default. Up to five take tasks that share no file and no contract.
+- A change to agent documents alone takes no worker. The main loop has read them, so it edits them in
+  its own worktree.
 - Tasks that depend on one another go to one worker, resumed for each next task.
 - Create one worktree per worker, on a branch forked from the parent branch, where the task started.
 - Use the repository's own worktree command and branch rules when it ships them.

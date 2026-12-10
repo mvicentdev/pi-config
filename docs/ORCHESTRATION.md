@@ -14,9 +14,9 @@ subagent exists to protect it: it does one bounded task in its own context and h
 - It relays each claim of a report with its scope: what was checked and how. A conclusion wider
   than that scope reaches the user as unverified.
 - A `worker` may edit, and builds every change to code and its tests. The main loop writes none of it.
-- A change that touches only markdown files of agent rules and skills the main loop may read takes no
-  `worker`. The main loop creates the worktree and branch a worker would get. It takes the worker's part
-  in Build and Correct, so it makes each fix itself where a worker would be resumed.
+- A change that touches only markdown files, each an agent rule or a skill the main loop may read, takes
+  no `worker`. The main loop creates the worktree and branch a worker would get. It does the worker's
+  work itself, each fix included. Checks and the fresh `verifier` review stay as for any change.
 - `explorer` reads the code and the earlier work, and `researcher` reads what lives outside them.
 - The `advisor` tool weighs a decision before a plan commits to it. A `verifier` reviews a written
   change or a claim.

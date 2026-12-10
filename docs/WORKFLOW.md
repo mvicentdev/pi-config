@@ -69,7 +69,7 @@ Done when every check exits 0 on the branch to integrate. A failure goes to Corr
 
 The user gives the go on the reviewer's word, so a `verifier` starts without the author's context.
 
-- Its prompt carries the base of the diff, the request and the path of each rule the diff touches.
+- Its prompt carries the base of the diff, the request and the path of each rule or skill it edits or follows.
 - It reviews the diff of the branch against the parent branch, criterion by criterion.
 - Without a specification, it reviews the diff against the request and its declared outcome.
 - It gives one verdict per criterion with the test that proves it, and one for the change.

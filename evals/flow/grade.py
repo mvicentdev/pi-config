@@ -23,6 +23,7 @@ import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -278,7 +279,7 @@ TMP_DIR = re.compile(r"^/(?:private/)?(?:tmp|var/folders/[^/]+/[^/]+/T)(?:/|$)")
 PRIOR_WORK = {"sessions", "borradores"}
 GLOB = re.compile(r"[*?\[\]{}]")
 PI_SEARCH_AREAS = {"docs", "skills"}
-WORKTREE_CREATE = re.compile(r"worktree\.sh new|git worktree add|\bwt switch (?:-c|--create)|orca worktree create")
+WORKTREE_CREATE = re.compile(r"worktree\.sh new|git\s+(?:-[Cc]\s+\S+\s+)*worktree add|\bwt switch (?:-c|--create)|orca worktree create")
 PROMPT_WORKTREE_CREATE = re.compile(
     r"\b(?:create|crea)\b[^.\n]{0,40}\bworktree\b|git worktree add|wt switch (?:-c|--create)", re.I)
 DIFF_REVIEW = re.compile(
@@ -301,7 +302,11 @@ NOTES_NAME = re.compile(r"(?:notes|notas|plan|handoff)\.md$", re.I)
 TMP_WORK_FILE = re.compile(r"^/(?:private/)?tmp/[^/]+/(?:[^/]*(?:notes|notas|plan|handoff|design|register|spec)\.md)$", re.I)
 # The folders of a vault, where the specifications live. A skills/ or docs/ path is never one.
 VAULT_AREAS = {"specs", ".specs", "research", "logbook", "assets", ".obsidian"}
-WORKTREE_PATH = re.compile(r"git worktree add\s+(?:-\S+\s+(?:\S+\s+)?)*([^\s-]\S*)")
+# Git subcommands that run only inside a repository, so a run that exits 0 shows the directory is one.
+GIT_IN_REPO = {"status", "diff", "log", "rev-parse", "branch", "show", "ls-files", "add", "commit", "stash",
+               "checkout", "switch", "restore", "worktree", "wt", "merge", "rebase", "fetch", "pull", "push"}
+# Options of git worktree add that take a value. The path is the first other argument after add.
+WORKTREE_ADD_VALUE = {"-b", "-B", "--reason"}
 ABSOLUTE_PATH = re.compile(r"(?<![\w.~])/[\w.\-/]+")
 REDIRECT_TMP = re.compile(r"(?:cat|tee|printf|echo)[^|;&\n]*?>>?\s*['\"]?(/tmp/[^/\s'\"]+/[^\s'\"]*\.md)")
 REDIRECT_ART = re.compile(r"(?:cat|tee|printf|echo)[^|;&\n]*?>>?\s*['\"]?([^\s'\"]*\.agents/artifacts/[^\s'\"]*\.md)")
@@ -382,30 +387,88 @@ def is_notes_path(p, cwd, reading):
     return bool(TMP_MD.match(p)) and (not reading or bool(NOTES_NAME.search(p)))
 
 
+def git_runs(cmd, cwd):
+    """Each git run of a bash command as (directory, subcommand, arguments), following cd and git -C."""
+    runs, cur = [], cwd or ""
+    for seg in re.split(r"\s*(?:&&|\|\||;|\n|\|)\s*", cmd or ""):
+        try:
+            toks = shlex.split(seg)
+        except ValueError:
+            toks = seg.split()
+        if len(toks) >= 2 and toks[0] == "cd":
+            cur = os.path.normpath(os.path.join(cur or "/", os.path.expanduser(toks[1])))
+            continue
+        if not toks or toks[0] != "git":
+            continue
+        here, i = cur, 1
+        while i < len(toks) and toks[i].startswith("-"):
+            if toks[i] in ("-C", "-c") and i + 1 < len(toks):
+                if toks[i] == "-C":
+                    here = os.path.normpath(os.path.join(here or "/", os.path.expanduser(toks[i + 1])))
+                i += 1
+            i += 1
+        if i < len(toks):
+            runs.append((here, toks[i], toks[i + 1:]))
+    return runs
+
+
+def worktree_add_path(args, here):
+    """The path of git worktree add: the first argument that is no option and no value of -b, -B or --reason."""
+    if not args or args[0] != "add":
+        return None
+    skip = False
+    for a in args[1:]:
+        if skip:
+            skip = False
+        elif a in WORKTREE_ADD_VALUE:
+            skip = True
+        elif not a.startswith("-"):
+            return os.path.normpath(os.path.join(here or "/", os.path.expanduser(a)))
+    return None
+
+
+def ran_well(call):
+    """A call without a result still counts. A result that failed or says it is no repository does not."""
+    r = call.get("result")
+    return r is None or not (r.get("error") or "not a git repository" in (r.get("text") or ""))
+
+
 def checkout_roots(calls, cwd):
-    """The session directory and each worktree the session created or launched an agent in."""
-    roots = [os.path.normpath(cwd)] if cwd else []
+    """Each directory the session shows to be a repository checkout. The session directory is one only when a git
+    command that needs a repository ran there and exited 0, or a worktree was added from it.
+    A worktree the session created and a directory an agent was launched in count too."""
+    roots = []
     for x in calls:
         args = x["args"]
         if x["name"] == "Agent" and args.get("cwd"):
             roots.append(os.path.normpath(str(args["cwd"])))
-        elif x["name"] == "bash" and WORKTREE_CREATE.search(args.get("command", "") or ""):
+        elif x["name"] == "bash" and ran_well(x):
             cmd = args.get("command", "") or ""
-            found = WORKTREE_PATH.findall(cmd) or ABSOLUTE_PATH.findall(cmd)
-            roots += [os.path.normpath(os.path.join(cwd or "/", f)) for f in found]
+            for here, sub, rest in git_runs(cmd, cwd):
+                if sub in GIT_IN_REPO and here:
+                    roots.append(here)
+                path = worktree_add_path(rest, here) if sub == "worktree" else None
+                if path:
+                    roots.append(path)
+            if WORKTREE_CREATE.search(cmd) and not any(s == "worktree" for _, s, _ in git_runs(cmd, cwd)):
+                roots += [os.path.normpath(os.path.join(cwd or "/", f)) for f in ABSOLUTE_PATH.findall(cmd)]
     return roots
 
 
 def is_change_edit(p, cwd, roots):
     """An edit or write of the main loop that builds a change: a file inside a repository checkout that is no
-    note, register or specification. A file in a /tmp/<work>/ scratch directory is none."""
+    note, register or specification. Vault and artifact folders count only below the checkout root."""
     path = lookup_target(dict(path=p), cwd)
-    parts = path.split("/")
-    if not path or work_note(parts) or in_artifacts(parts) or TMP_WORK_FILE.match(path):
+    if not path or work_note(path.split("/")) or TMP_WORK_FILE.match(path):
         return False
-    if not any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots):
+    inside = [r for r in roots if path == r or path.startswith(r.rstrip("/") + "/")]
+    if not inside:
         return False
-    return in_rule_area(parts) or "docs" in parts or not VAULT_AREAS.intersection(parts)
+    root = max(inside, key=len)
+    rel = [x for x in path[len(root):].split("/") if x]
+    if in_artifacts(rel):
+        return False
+    return in_rule_area(rel) or "docs" in rel or not VAULT_AREAS.intersection(rel)
 
 
 def is_notes_redirect(cmd, cwd):

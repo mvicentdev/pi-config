@@ -51,6 +51,8 @@ A test written after the code proves only what the code already does.
 - With a specification, the worker writes one test per criterion and sees it fail before the code.
 - Those tests stay as written. The worker reports any change to them, and it is reviewed apart.
 - An open product decision stops the worker. The user's answer joins the decisions, and work goes on.
+- Before it reports, the worker reviews its own diff as Review will. Each line answers the request,
+  and no rule, name or copy elsewhere is left stale.
 
 Done when each report gives the failing run of each criterion test and what the worker started.
 
@@ -69,7 +71,7 @@ Done when every check exits 0 on the branch to integrate. A failure goes to Corr
 
 The user gives the go on the reviewer's word, so a `verifier` starts without the worker's context.
 
-- Its prompt carries the base of the diff.
+- Its prompt carries the base of the diff, the request and the path of each rule the diff touches.
 - It reviews the diff of the branch against the parent branch, criterion by criterion.
 - Without a specification, it reviews the diff against the request and its declared outcome.
 - It gives one verdict per criterion with the test that proves it, and one for the change.

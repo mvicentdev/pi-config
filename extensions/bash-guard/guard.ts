@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
-const FILE_COMMANDS = new Set(["cat", "sed", "grep", "egrep", "rg", "find", "head", "tail"]);
+export const FILE_COMMANDS = new Set(["cat", "sed", "grep", "egrep", "rg", "find", "head", "tail"]);
 const KEYWORDS = new Set(["do", "then", "else", "time", "!", "{", "("]);
 
 // Heredocs y cadenas son texto. Se conserva lo que sigue al delimitador, como una redirección.

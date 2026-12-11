@@ -4,11 +4,17 @@
 // Una orden que bloquea credentials-guard se le deja a él, para que su aviso no dependa del orden de carga.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { credentialsReason } from "../credentials-guard/credentials.ts";
-import { blockReason, fileCommand } from "./guard.ts";
+import { blockReason, FILE_COMMANDS, fileCommand } from "./guard.ts";
 
 const DEFAULT_SNIPPET = "- bash: Execute bash commands (ls, grep, find, etc.)";
-const GUARDED_SNIPPET =
-	"- bash: Execute bash commands (git, builds, tests, scripts). Read, search and list files with read, grep and find, with absolute paths for another directory.";
+// La lista sale de la que usa el guard para decidir, así que el prompt y el bloqueo no se separan.
+const names = [...FILE_COMMANDS];
+const GUARDED_SNIPPET = [
+	"- bash: Execute bash commands (git, builds, tests, scripts).",
+	`In a repository bash refuses ${names.slice(0, -1).join(", ")} and ${names.at(-1)} on files, and the whole compound command then runs no part.`,
+	"Use read for files, grep for contents and find for paths, with absolute paths for another directory.",
+	"`git check-ignore -q <path>` tells if a path is ignored.",
+].join(" ");
 
 export default function bashGuard(pi: ExtensionAPI) {
 	pi.on("before_agent_start", (event) => {

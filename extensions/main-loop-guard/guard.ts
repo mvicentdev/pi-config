@@ -210,12 +210,14 @@ function listed(items: string[]): string {
 }
 
 export function readNotice(): string {
+	// De AGENT_SEARCH_AREAS queda lo que no cuenta ya en cualquier sitio: docs/. skills/ vale en toda ruta (inRuleArea).
+	const agentAreas = AGENT_SEARCH_AREAS.filter((dir) => !inRuleArea(join(sep, dir, "x"))).map((dir) => `${dir}/`);
 	return [
-		"The main loop's read, grep, find and ls refuse code and earlier work.",
+		`The main loop's read, grep, find and ls refuse code and earlier work: artifacts/ and the pi agent directory's ${listed(PRIOR_WORK.map((dir) => `${dir}/`))}.`,
 		"Launch an `explorer` for those, or a `researcher` for outside sources.",
-		`Read directly ${[...RULE_FILES].join(", ")}, skills/ and .agents/ outside artifacts/.`,
-		`Read also the ${listed([...WORK_NOTES])} of .agents/artifacts/<work>/, temporary files, images and files the user named.`,
-		`Read markdown in the pi agent directory outside ${listed(PRIOR_WORK.map((dir) => `${dir}/`))}.`,
+		`Read directly ${[...RULE_FILES].join(", ")}, skills/, .agents/, temporary files, images and pi agent directory markdown, outside earlier work.`,
+		`Read also the ${listed([...WORK_NOTES])} of .agents/artifacts/<work>/ and files the user named.`,
+		`Search directories only in skills/, .agents/ folders, temporary directories and ${listed(agentAreas)} of the pi agent directory.`,
 	].join(" ");
 }
 

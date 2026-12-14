@@ -67,11 +67,11 @@ test("el prompt anuncia lo que el guard bloquea, con la herramienta que lo susti
 	const candidates = ["cat", "sed", "grep", "egrep", "rg", "find", "head", "tail", "ls", "wc", "tree", "awk", "sort", "git", "diff", "less", "more", "tac", "nl", "bat"];
 	const refused = candidates.filter((name) => fileCommand(`${name} a.txt`, "/repo", inRepo));
 	assert.deepEqual(refused.sort(), ["cat", "egrep", "find", "grep", "head", "rg", "sed", "tail"]);
-	const refusal = line.slice(line.indexOf("refuses"), line.indexOf("Use read"));
+	const refusal = line.slice(line.indexOf("refuses"), line.indexOf("Use the read tool"));
 	for (const name of candidates) assert.equal(new RegExp(`\\b${name}\\b`).test(refusal), refused.includes(name), name);
 	assert.match(refusal, /whole compound command.*no part/);
-	assert.match(line, /Use read for files, grep for contents and find for paths/);
-	assert.ok(line.includes("`git check-ignore -q <path>`"));
+	assert.match(line, /Use the read tool for files, the grep tool for contents and the find tool for paths/);
+	assert.ok(line.includes("`git check-ignore <path>` prints the path when it is ignored"));
 });
 
 test("el prompt no cambia si pi no trae la línea de bash", () => {

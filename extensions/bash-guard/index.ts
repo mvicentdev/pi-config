@@ -11,9 +11,9 @@ const DEFAULT_SNIPPET = "- bash: Execute bash commands (ls, grep, find, etc.)";
 const names = [...FILE_COMMANDS];
 const GUARDED_SNIPPET = [
 	"- bash: Execute bash commands (git, builds, tests, scripts).",
-	`In a repository bash refuses ${names.slice(0, -1).join(", ")} and ${names.at(-1)} on files, and the whole compound command then runs no part.`,
-	"Use read for files, grep for contents and find for paths, with absolute paths for another directory.",
-	"`git check-ignore -q <path>` tells if a path is ignored.",
+	`Bash refuses ${names.slice(0, -1).join(", ")} and ${names.at(-1)} on a repository's files, and the whole compound command then runs no part.`,
+	"Use the read tool for files, the grep tool for contents and the find tool for paths, with absolute paths for another directory.",
+	"`git check-ignore <path>` prints the path when it is ignored.",
 ].join(" ");
 
 export default function bashGuard(pi: ExtensionAPI) {

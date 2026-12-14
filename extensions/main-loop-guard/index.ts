@@ -16,7 +16,7 @@
 // inline-skills carga antes y antepone bloques <skill>. Se quitan para quedarse con lo que escribió el usuario.
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { injected } from "../shared/injected.ts";
-import { DEFAULT_SCRATCH, prepareLaunch, toolCallReason } from "./guard.ts";
+import { DEFAULT_SCRATCH, prepareLaunch, READ_SNIPPET, readNotice, toolCallReason } from "./guard.ts";
 
 const SKILL_BLOCK = /<skill\s[^>]*>[\s\S]*?<\/skill>\s*/g;
 
@@ -26,6 +26,15 @@ export interface GuardPaths {
 }
 
 export default function mainLoopGuard(pi: ExtensionAPI, paths: GuardPaths = {}) {
+	// El agente se enteraba del límite al recibir el rechazo. Ahora lo lee en la línea de read, antes de su primera llamada.
+	pi.on("before_agent_start", (event) => {
+		const lines = event.systemPrompt.split("\n");
+		const at = lines.indexOf(READ_SNIPPET);
+		if (at < 0) return undefined;
+		lines[at] = `${READ_SNIPPET} ${readNotice()}`;
+		return { systemPrompt: lines.join("\n") };
+	});
+
 	let userText = "";
 	pi.on("input", (event) => {
 		if (event.source !== "extension" && !injected(event.text)) userText = event.text.replace(SKILL_BLOCK, "");

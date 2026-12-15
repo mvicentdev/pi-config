@@ -27,13 +27,13 @@ Each file the main loop reads stays in its context for the rest of the conversat
 - The main loop reads only agent rules and skills, `.agents/` outside `artifacts/`, a file the user
   names, its notes and the output of its checks.
 - A `worker` also does the reading that prepares its write.
-- The `main-loop-guard` extension blocks every other read, grep, find or ls of the main loop.
+- The `main-loop-guard` extension blocks every other read, grep, find, ls or web search of the main loop.
 
 ## Launch
 
 The user follows every launch in the main conversation.
 
-- The `main-loop-guard` extension runs each `Agent` call in the foreground.
+- The `main-loop-guard` extension runs each `Agent` call in the foreground, and waits until this document is read.
 - Leave the model and thinking of each subagent to the configuration.
 - One subagent takes one question or one change. Launch the independent ones together in one message.
 - The main loop creates each worktree itself and launches its subagent with `cwd` set to it.

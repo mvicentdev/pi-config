@@ -7,7 +7,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { extensionCanonicalNames } from "../../vendor/pi-subagents/src/agent-runner.ts";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { EDIT_REASON, READ_REASON, STOP_LINE } from "./guard.ts";
+import { EDIT_REASON, READ_REASON, STOP_LINE, WEB_REASON } from "./guard.ts";
 import mainLoopGuard, { type GuardPaths } from "./index.ts";
 
 const DIRECTORY = dirname(fileURLToPath(import.meta.url));
@@ -27,6 +27,13 @@ function handlersOf(guardPaths: GuardPaths = paths) {
 	mainLoopGuard({ on: (name: string, handler: unknown) => handlers.set(name, handler) } as never, guardPaths);
 	return handlers;
 }
+
+// El contexto de una llamada: la sesión tiene estas entradas en su rama.
+const call = (name: string, args: unknown) => ({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id: "c", name, arguments: args }] } });
+const done = (toolName: string, isError = false) => ({ type: "message", message: { role: "toolResult", toolCallId: "c", toolName, content: [], isError } });
+const ORCHESTRATION = join(root, "agent", "docs", "ORCHESTRATION.md");
+const user = (content: string) => ({ type: "message", message: { role: "user", content } });
+const withSession = (...entries: unknown[]) => ({ cwd: root, sessionManager: { getBranch: () => entries } });
 
 function toolCall() {
 	return handlersOf().get("tool_call");
@@ -54,13 +61,32 @@ test("el bucle principal no deja que lsp_fix escriba código de un repositorio, 
 // Criterios 1 y 2: el bucle principal no lanza en segundo plano y cada encargo acaba con la orden de parar.
 test("el bucle principal lanza y reanuda cada Agent en primer plano y con la orden de parar", () => {
 	const handler = toolCall();
-	const ctx = { cwd: root };
+	const ctx = withSession(call("read", { path: ORCHESTRATION }), done("read"));
 	const launch: Record<string, unknown> = { subagent_type: "worker", description: "fix", prompt: "Fix it." };
 	assert.equal(handler({ toolName: "Agent", input: launch }, ctx), undefined);
 	assert.deepEqual(launch, { subagent_type: "worker", description: "fix", prompt: `Fix it.\n\n${STOP_LINE}`, run_in_background: false });
 	const resume: Record<string, unknown> = { resume: "w1", prompt: "Go on.", run_in_background: true };
 	assert.equal(handler({ toolName: "Agent", input: resume }, ctx), undefined);
 	assert.deepEqual(resume, { resume: "w1", prompt: `Go on.\n\n${STOP_LINE}`, run_in_background: false });
+});
+
+test("el bucle principal no usa la web, salvo fetch_content de una URL que escribió el usuario", () => {
+	const handler = toolCall();
+	const ctx = withSession(user("Lee https://a.dev/x"));
+	assert.deepEqual(handler({ toolName: "web_search", input: { query: "x" } }, ctx), { block: true, reason: WEB_REASON });
+	assert.equal(handler({ toolName: "fetch_content", input: { url: "https://a.dev/x" } }, ctx), undefined);
+	assert.deepEqual(handler({ toolName: "fetch_content", input: { url: "https://b.dev/y" } }, ctx), { block: true, reason: WEB_REASON });
+});
+
+test("el bucle principal no lanza ni reanuda un Agent sin haber leído docs/ORCHESTRATION.md en la sesión", () => {
+	const handler = toolCall();
+	const agent = () => ({ toolName: "Agent", input: { subagent_type: "worker", prompt: "x" } });
+	const blocked = handler(agent(), withSession(user("hola")));
+	assert.equal(blocked.block, true);
+	assert.ok(blocked.reason.includes(ORCHESTRATION), blocked.reason);
+	assert.deepEqual(handler(agent(), withSession(call("read", { path: "/otro/checkout/docs/ORCHESTRATION.md" }), done("read"))), blocked);
+	assert.deepEqual(handler(agent(), withSession(call("read", { path: ORCHESTRATION }), done("read", true))), blocked);
+	assert.equal(handler(agent(), withSession(call("read", { path: ORCHESTRATION }), done("read"))), undefined);
 });
 
 test("el bucle principal no lee, busca ni lista código de un repositorio", () => {

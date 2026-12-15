@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { extensionCanonicalNames } from "../../vendor/pi-subagents/src/agent-runner.ts";
+import { fileCommand } from "./guard.ts";
 import bashGuard from "./index.ts";
 
 const DIRECTORY = dirname(fileURLToPath(import.meta.url));
@@ -17,11 +18,16 @@ after(() => rmSync(root, { recursive: true, force: true }));
 const ctx = { cwd: join(root, "repo") };
 
 // Un pi de mentira que guarda lo que la extensión registra.
-function toolCall() {
+function handler(event: string) {
 	const handlers = new Map();
-	bashGuard({ on: (name: string, handler: unknown) => handlers.set(name, handler) } as never);
-	return handlers.get("tool_call");
+	bashGuard({ on: (name: string, fn: unknown) => handlers.set(name, fn) } as never);
+	return handlers.get(event);
 }
+const toolCall = () => handler("tool_call");
+
+// El prompt que pi arma antes de la primera llamada: la línea de bash que pi trae y la regla de read.
+const PI_BASH_LINE = "- bash: Execute bash commands (ls, grep, find, etc.)";
+const PI_PROMPT = `Available tools:\n- read: Read file contents\n${PI_BASH_LINE}\n\nGuidelines:\n- Use read to examine files instead of cat or sed.`;
 
 test("bloquea cat sobre un fichero de un repositorio", () => {
 	const result = toolCall()({ toolName: "bash", input: { command: "cat src/App.ts" } }, ctx);
@@ -46,4 +52,28 @@ test("todo subagente excluye la extensión", () => {
 		const excluded = (text.match(/^exclude_extensions:(.*)$/m)?.[1] ?? "").split(",").map((name) => name.trim().toLowerCase());
 		assert.ok(names.some((name) => excluded.includes(name)), `${file} excluye bash-guard`);
 	}
+});
+
+// El agente se enteraba al recibir el bloqueo. Ahora lo lee antes de su primera llamada.
+test("el prompt anuncia lo que el guard bloquea, con la herramienta que lo sustituye", () => {
+	const result = handler("before_agent_start")({ systemPrompt: PI_PROMPT }, ctx);
+	const prompt: string = result.systemPrompt;
+	const line = prompt.split("\n").find((text) => text.startsWith("- bash:")) as string;
+	assert.ok(line, "la línea de bash sigue en el prompt");
+	assert.equal(prompt.replace(line, PI_BASH_LINE), PI_PROMPT, "no cambia nada más del prompt");
+	assert.ok(Buffer.byteLength(line) <= 400, `${Buffer.byteLength(line)} bytes`);
+	// Las órdenes citadas son las que el guard rechaza, medidas con el guard y no copiadas.
+	const inRepo = (path: string) => path.startsWith("/repo");
+	const candidates = ["cat", "sed", "grep", "egrep", "rg", "find", "head", "tail", "ls", "wc", "tree", "awk", "sort", "git", "diff", "less", "more", "tac", "nl", "bat"];
+	const refused = candidates.filter((name) => fileCommand(`${name} a.txt`, "/repo", inRepo));
+	assert.deepEqual(refused.sort(), ["cat", "egrep", "find", "grep", "head", "rg", "sed", "tail"]);
+	const refusal = line.slice(line.indexOf("refuses"), line.indexOf("Use the read tool"));
+	for (const name of candidates) assert.equal(new RegExp(`\\b${name}\\b`).test(refusal), refused.includes(name), name);
+	assert.match(refusal, /whole compound command.*no part/);
+	assert.match(line, /Use the read tool for files, the grep tool for contents and the find tool for paths/);
+	assert.ok(line.includes("`git check-ignore <path>` prints the path when it is ignored"));
+});
+
+test("el prompt no cambia si pi no trae la línea de bash", () => {
+	assert.equal(handler("before_agent_start")({ systemPrompt: "otra cosa" }, ctx), undefined);
 });

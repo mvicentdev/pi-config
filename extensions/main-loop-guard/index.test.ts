@@ -1,12 +1,14 @@
 // node --test extensions/main-loop-guard/run-test.mjs
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { extensionCanonicalNames } from "../../vendor/pi-subagents/src/agent-runner.ts";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import bashGuard from "../bash-guard/index.ts";
+import { FEEDBACK } from "../feedback-reminder/index.ts";
 import { EDIT_REASON, READ_REASON, STOP_LINE, WEB_REASON } from "./guard.ts";
 import mainLoopGuard, { type GuardPaths } from "./index.ts";
 
@@ -189,4 +191,143 @@ test("ningún subagente carga la extensión", () => {
 	}
 	// Los agentes por defecto cargan todas las extensiones, sin exclusiones.
 	assert.equal(JSON.parse(readFileSync(join(ROOT, "subagents.json"), "utf8")).disableDefaultAgents, true);
+});
+
+// El prompt de feedback-reminder ordena abrir CODE-ANSWERS.md antes de contestar sobre código. El guard no puede negarlo.
+// En una evaluación el directorio de pi es una copia en <ejecución>/agent y el paquete de reglas queda fuera de él.
+test("el bucle principal lee la guía CODE-ANSWERS.md que el prompt de feedback le ordena abrir", () => {
+	const ordered = FEEDBACK.match(/Open `([^`]+)` before you answer/)?.[1] as string;
+	assert.ok(ordered?.endsWith("CODE-ANSWERS.md"), "el prompt nombra la guía");
+	const handler = toolCall();
+	const ctx = { cwd: join(root, "repo") };
+	assert.equal(handler({ toolName: "read", input: { path: ordered } }, ctx), undefined);
+	assert.equal(handler({ toolName: "grep", input: { pattern: "x", path: ordered } }, ctx), undefined);
+	// Solo esa guía: ni el resto del paquete ni otro fichero del mismo nombre.
+	const blocked = { block: true, reason: READ_REASON };
+	const copy = join(root, "repo", "src", "CODE-ANSWERS.md");
+	writeFileSync(copy, "copia\n");
+	const near = [join(dirname(ordered), "FEEDBACK.md"), join(dirname(ordered), "index.ts"), join(ROOT, "extensions", "main-loop-guard", "guard.ts"), copy];
+	for (const path of near) assert.deepEqual(handler({ toolName: "read", input: { path } }, ctx), blocked, path);
+	assert.deepEqual(handler({ toolName: "grep", input: { pattern: "x", path: dirname(ordered) } }, ctx), blocked);
+	// El permiso de la guía no abre trabajo anterior: un enlace a la guía dentro de sessions/, borradores/ o artifacts/ sigue rechazado.
+	for (const dir of [join(root, "agent", "sessions"), join(root, "agent", "borradores"), join(root, "repo", ".agents", "artifacts", "w")]) {
+		mkdirSync(dir, { recursive: true });
+		const link = join(dir, "guide.md");
+		symlinkSync(ordered, link);
+		assert.deepEqual(handler({ toolName: "read", input: { path: link } }, ctx), blocked, link);
+		assert.deepEqual(handler({ toolName: "grep", input: { pattern: "x", path: link } }, ctx), blocked, link);
+	}
+});
+
+// El prompt que pi arma antes de la primera llamada: las líneas de herramientas de pi y de pi-fff.
+const READ_LINE = "- read: Read file contents";
+const PI_PROMPT = `Available tools:\n${READ_LINE}\n- bash: Execute bash commands\n- grep: Grep contents\n- find: Find files by path or glob\n\nGuidelines:\n- Use read to examine files instead of cat or sed.`;
+
+function announced(): string {
+	const result = handlersOf().get("before_agent_start")({ systemPrompt: PI_PROMPT }, { cwd: root });
+	return result.systemPrompt;
+}
+
+test("el prompt anuncia al bucle principal lo que el guard rechaza y qué hacer en su lugar", () => {
+	const prompt = announced();
+	const line = prompt.split("\n").find((text) => text.startsWith(READ_LINE)) as string;
+	assert.ok(line, "la línea de read sigue en el prompt");
+	assert.equal(prompt.replace(line, READ_LINE), PI_PROMPT, "no cambia nada más del prompt");
+	const text = line.slice(READ_LINE.length);
+	assert.ok(Buffer.byteLength(text) <= 560, `${Buffer.byteLength(text)} bytes`);
+	assert.doesNotMatch(text, /;/);
+	for (const sentence of text.split(/(?<=\.)\s+/).filter(Boolean)) assert.ok(sentence.split(/\s+/).length <= 25, sentence);
+	assert.match(text, /read, grep, find and ls refuse code and earlier work: artifacts\/ and the pi agent directory's sessions\/ and borradores\/\./);
+	assert.match(text, /`explorer`.*`researcher` for outside sources/);
+});
+
+// Cada cosa que el prompt dice que se lee o se busca directo es cierta con el guard, y el resto del repositorio se rechaza.
+test("lo que el prompt dice que se lee o se busca sin subagente lo permite el guard", () => {
+	const text = announced();
+	const handlers = handlersOf();
+	const handler = handlers.get("tool_call");
+	const ctx = { cwd: join(root, "repo") };
+	const agent = join(root, "agent");
+	mkdirSync(join(root, "scratch"), { recursive: true });
+	writeFileSync(join(root, "repo", "src", "named.ts"), "export {};\n");
+	const files: Record<string, string> = {
+		"AGENTS.md": "AGENTS.md",
+		"CLAUDE.md": "CLAUDE.md",
+		"SKILL.md": "x/SKILL.md",
+		"skills/": "skills/x/a.txt",
+		".agents/": ".agents/docs/plan.txt",
+		"temporary files": join(root, "scratch", "a.txt"),
+		images: "shot.png",
+		"pi agent directory markdown": join(agent, "docs", "x.md"),
+		"notes.md": ".agents/artifacts/w/notes.md",
+		"register.md": ".agents/artifacts/w/register.md",
+	};
+	for (const [name, path] of Object.entries(files)) {
+		assert.ok(text.includes(name), `el prompt nombra ${name}`);
+		assert.equal(handler({ toolName: "read", input: { path } }, ctx), undefined, path);
+	}
+	assert.match(text, /Read directly AGENTS\.md, CLAUDE\.md, SKILL\.md, skills\/, \.agents\/, temporary files, images and pi agent directory markdown, outside earlier work\./);
+	assert.match(text, /Read also the notes\.md and register\.md of \.agents\/artifacts\/<work>\/ and files the user named\./);
+	// Cada cosa de "Read directly" queda fuera si es trabajo anterior: artifacts/, sessions/ y borradores/.
+	const earlier = [
+		".agents/artifacts/w/SKILL.md",
+		".agents/artifacts/w/AGENTS.md",
+		".agents/artifacts/w/shot.png",
+		".agents/artifacts/w/skills/a.txt",
+		".agents/artifacts/old.md",
+		join(root, "scratch", ".agents", "artifacts", "w", "a.txt"),
+		join(agent, "sessions", "s.md"),
+		join(agent, "sessions", "s.png"),
+		join(agent, "sessions", "AGENTS.md"),
+		join(agent, "borradores", "b.md"),
+		join(agent, "borradores", "SKILL.md"),
+		".agents/artifacts/w/design.md",
+		".agents/artifacts/w/sub/notes.md",
+	];
+	const blocked = { block: true, reason: READ_REASON };
+	for (const path of earlier) assert.deepEqual(handler({ toolName: "read", input: { path } }, ctx), blocked, path);
+	// Los ficheros que el usuario nombró se leen aunque sean trabajo anterior.
+	mkdirSync(join(root, "repo", ".agents", "artifacts"), { recursive: true });
+	writeFileSync(join(root, "repo", ".agents", "artifacts", "old.md"), "viejo\n");
+	handlers.get("input")({ text: "Mira .agents/artifacts/old.md", source: "interactive" }, ctx);
+	assert.equal(handler({ toolName: "read", input: { path: ".agents/artifacts/old.md" } }, ctx), undefined);
+	// Y el código y lo ajeno se rechaza, aunque esté en el directorio de pi.
+	for (const path of ["src/App.ts", join(agent, "settings.json")]) assert.deepEqual(handler({ toolName: "read", input: { path } }, ctx), blocked, path);
+	const named = { toolName: "read", input: { path: "src/named.ts" } };
+	assert.deepEqual(handler(named, ctx), blocked);
+	handlers.get("input")({ text: "Mira named.ts", source: "interactive" }, ctx);
+	assert.equal(handler(named, ctx), undefined);
+	// Dónde buscan grep, find y ls: lo que la última frase del aviso dice, y nada más.
+	assert.match(text, /Search directories only in skills\/, \.agents\/ folders, temporary directories and docs\/ of the pi agent directory\./);
+	for (const dir of ["skills", "x/skills/y", ".agents/docs", ".agents/docs/y", join(root, "scratch"), join(root, "scratch", "w"), join(agent, "docs"), join(agent, "docs", "y"), join(agent, "skills")]) {
+		for (const toolName of ["grep", "find", "ls"]) assert.equal(handler({ toolName, input: { path: dir } }, ctx), undefined, `${toolName} ${dir}`);
+	}
+	const refused = [".", "src", ".agents", ".agents/artifacts", ".agents/artifacts/w", agent, join(agent, "sessions"), join(agent, "borradores"), join(agent, "npm"), join(root, "scratch", ".agents", "artifacts", "w")];
+	for (const dir of refused) {
+		for (const toolName of ["grep", "find", "ls"]) assert.deepEqual(handler({ toolName, input: { path: dir } }, ctx), blocked, `${toolName} ${dir}`);
+	}
+	assert.deepEqual(handler({ toolName: "grep", input: { pattern: "shipping" } }, ctx), blocked);
+});
+
+test("el prompt no cambia si pi no trae la línea de read", () => {
+	assert.equal(handlersOf().get("before_agent_start")({ systemPrompt: "otra cosa" }, { cwd: root }), undefined);
+});
+
+// bash-guard reescribe la línea de bash y este guard la de read. pi pasa el prompt por cada extensión en orden de carga.
+test("con bash-guard en cualquier orden de carga, el prompt lleva las dos líneas reescritas", () => {
+	const piPrompt = PI_PROMPT.replace("- bash: Execute bash commands", "- bash: Execute bash commands (ls, grep, find, etc.)");
+	const handlerOf = (register: (pi: never) => void) => {
+		const handlers = new Map();
+		register({ on: (name: string, fn: unknown) => handlers.set(name, fn) } as never);
+		return handlers.get("before_agent_start");
+	};
+	const mine = handlerOf((pi) => mainLoopGuard(pi, paths));
+	const bash = handlerOf((pi) => bashGuard(pi));
+	const outputs = [[bash, mine], [mine, bash]].map((order) => order.reduce((prompt, handler) => handler({ systemPrompt: prompt }, { cwd: root })?.systemPrompt ?? prompt, piPrompt));
+	assert.equal(outputs[0], outputs[1], "el resultado no depende del orden");
+	const lines = outputs[0].split("\n");
+	assert.ok(lines.find((line) => line.startsWith(READ_LINE + " The main loop's read")), "la línea de read lleva el aviso");
+	assert.ok(lines.find((line) => line.startsWith("- bash: Execute bash commands (git, builds, tests, scripts). Bash refuses")), "la línea de bash lleva el aviso");
+	assert.ok(!outputs[0].includes("(ls, grep, find, etc.)"));
+	assert.equal(lines.length, piPrompt.split("\n").length, "ninguna línea se añade ni se pierde");
 });

@@ -3,11 +3,9 @@
  * Un recordatorio acompaña a cada mensaje del usuario, porque en una sesión larga el prompt queda enterrado.
  */
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-
-const DIRECTORY = dirname(fileURLToPath(import.meta.url));
+import { DIRECTORY } from "./location.ts";
 
 export const FEEDBACK = readFileSync(join(DIRECTORY, "FEEDBACK.md"), "utf8").trim().replaceAll("{dir}", DIRECTORY);
 

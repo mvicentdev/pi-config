@@ -2,6 +2,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { CODE_ANSWERS } from "../feedback-reminder/location.ts";
 import { injected } from "../shared/injected.ts";
 
 export const EDIT_REASON =
@@ -237,6 +238,8 @@ function fileAllowed(given: string, target: string, cwd: string, scope: ReadScop
 	const paths = [target, realLocation(target)];
 	if (paths.every(isWorkNote) && !underAny(paths, PRIOR_WORK.map((dir) => join(scope.agentDir, dir)))) return true;
 	if (priorWork(paths, scope)) return userNamed(given, target, cwd, scope.userText);
+	// El prompt de feedback-reminder ordena abrir esta guía. Se compara por la ruta real: el paquete de reglas puede estar fuera del directorio de pi.
+	if (realLocation(target) === realLocation(CODE_ANSWERS)) return true;
 	if (paths.every((path) => extname(path).toLowerCase() === ".md") && underAny(paths, [scope.agentDir])) return true;
 	if (paths.some((path) => RULE_FILES.has(basename(path)))) return true;
 	if (paths.some(inRuleArea)) return true;
@@ -262,6 +265,26 @@ function staticPrefix(path: string): string {
 	const first = segments.findIndex((segment) => GLOB.test(segment));
 	const prefix = segments.slice(0, first).join("/");
 	return prefix || (path.startsWith("/") ? "/" : ".");
+}
+
+// El aviso del prompt de sistema, antes de la primera llamada. Cita los nombres de las listas con las que decide el guard.
+// pi arma la línea de read con este texto, y el aviso va detrás. Los subagentes no lo reciben: no cargan la extensión.
+export const READ_SNIPPET = "- read: Read file contents";
+
+function listed(items: string[]): string {
+	return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
+}
+
+export function readNotice(): string {
+	// De AGENT_SEARCH_AREAS queda lo que no cuenta ya en cualquier sitio: docs/. skills/ vale en toda ruta (inRuleArea).
+	const agentAreas = AGENT_SEARCH_AREAS.filter((dir) => !inRuleArea(join(sep, dir, "x"))).map((dir) => `${dir}/`);
+	return [
+		`The main loop's read, grep, find and ls refuse code and earlier work: artifacts/ and the pi agent directory's ${listed(PRIOR_WORK.map((dir) => `${dir}/`))}.`,
+		"Launch an `explorer` for those, or a `researcher` for outside sources.",
+		`Read directly ${[...RULE_FILES].join(", ")}, skills/, .agents/, temporary files, images and pi agent directory markdown, outside earlier work.`,
+		`Read also the ${listed([...WORK_NOTES])} of .agents/artifacts/<work>/ and files the user named.`,
+		`Search directories only in skills/, .agents/ folders, temporary directories and ${listed(agentAreas)} of the pi agent directory.`,
+	].join(" ");
 }
 
 export function readReason(toolName: string, input: unknown, cwd: string, scope: ReadScope): string | null {

@@ -1,6 +1,6 @@
 // node --test extensions/main-loop-guard/run-test.mjs
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -219,31 +219,113 @@ test("el bucle principal lee la guía CODE-ANSWERS.md que el prompt de feedback 
 	}
 });
 
-// El prompt que pi arma antes de la primera llamada: las líneas de herramientas de pi y de pi-fff.
+// Las líneas de herramientas y de reglas de pi, tal como las guarda el prompt de sistema de una sesión de question-answer.
+// read es de pi, grep y find son de pi-fff y la regla de las herramientas directas es de pi-subagents.
 const READ_LINE = "- read: Read file contents";
-const PI_PROMPT = `Available tools:\n${READ_LINE}\n- bash: Execute bash commands\n- grep: Grep contents\n- find: Find files by path or glob\n\nGuidelines:\n- Use read to examine files instead of cat or sed.`;
+const GREP_LINE = "- grep: Grep contents";
+const FIND_LINE = "- find: Find files by path or glob";
+const DIRECT_RULE = "- For broad codebase exploration or research, spawn Agent with an appropriate subagent_type (e.g. Explore). Otherwise use direct tools (read, grep, find) when the target is already known.";
+const PI_PROMPT = [
+	"<tools>",
+	READ_LINE,
+	"- bash: Execute bash commands (ls, grep, find, etc.)",
+	"- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call",
+	"- write: Create or overwrite files",
+	"- Agent: Launch autonomous sub-agents for complex multi-step tasks",
+	"- get_subagent_result: Check status and retrieve results from a background agent",
+	"- steer_subagent: Send a steering message to redirect a running background agent",
+	"- web_search: Web research. Prefer {queries:[...]} with 2-4 varied angles; omit provider unless overriding the default.",
+	"- source_check: Gather source evidence with passage citations for a claim.",
+	"- fetch_content: Use to fetch URL content, direct images, GitHub repos, and videos.",
+	"- get_search_content: Use after web_search, source_check, or fetch_content to read stored content; findText finds passages without paging.",
+	"- lsp_diagnostics: Get diagnostics from configured LSP servers selected by file extension",
+	"- lsp_fix: Apply configured LSP source fixes to a file",
+	GREP_LINE,
+	FIND_LINE,
+	"",
+	"Additional tools may be available.",
+	"</tools>",
+	"<rules>",
+	"- Use read to examine files instead of cat or sed.",
+	"- You can inspect PI_* environment variables for current model and session details.",
+	"- Use edit for targeted changes. Batch changes to one file in a single call.",
+	"- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.",
+	"- Use write only for new files or complete rewrites.",
+	DIRECT_RULE,
+	"- When an agent runs in the background, you will be notified on completion — do not poll or sleep waiting for it. Continue with other work instead.",
+	"- Trust but verify: an agent's summary describes intent, not outcome. When an agent writes or edits code, check the actual changes before reporting work as done.",
+	"- Use lsp_diagnostics when files need diagnostics from a configured LSP server.",
+	"- Use the server parameter only when the user asks for a specific configured LSP server or multiple servers match the same extension.",
+	"- If a configured server command is missing, report the configuration error and suggest installing it or updating the server's command in pi-lsp.json.",
+	"- Use lsp_fix for files handled by a configured LSP code-action server.",
+	"- Use kind when the server needs a specific source action kind such as source.organizeImports.",
+	"- grep: prefer bare identifiers as patterns. Literal queries are most efficient.",
+	"- grep: use path for include ('src/', '*.ts') and exclude for noise ('test/,*.min.js').",
+	"- grep: caseSensitive: true when you need exact case (smart-case otherwise).",
+	"- grep: after 1-2 greps, read the top match instead of more greps.",
+	"- find: matches the WHOLE path, not just the filename — `profile` hits `chrome/browser/profiles/x.cc` too.",
+	"- find: keep queries to 1-2 terms; extra words narrow.",
+	"- find: use for paths, not content. Use grep for content.",
+	"- find: for exact path matches use a glob in `path` — e.g. path: '**/profile.h' for exact filename, or path: 'src/**/profile.h' scoped to a subtree. Bare patterns are fuzzy.",
+	"- find: to list everything inside a directory, pass path: 'dir/**' with an empty or wildcard pattern instead of using pattern alone.",
+	"- find: use exclude: 'test/,*.min.js' to cut noise in large repos.",
+	"- Be concise in your responses",
+	"- Show file paths clearly when working with files",
+	"</rules>",
+].join("\n");
 
-function announced(): string {
-	const result = handlersOf().get("before_agent_start")({ systemPrompt: PI_PROMPT }, { cwd: root });
+function announced(systemPrompt: string = PI_PROMPT): string {
+	const result = handlersOf().get("before_agent_start")({ systemPrompt }, { cwd: root });
 	return result.systemPrompt;
 }
 
+const bytes = (text: string) => Buffer.byteLength(text);
+
 test("el prompt anuncia al bucle principal lo que el guard rechaza y qué hacer en su lugar", () => {
-	const prompt = announced();
-	const line = prompt.split("\n").find((text) => text.startsWith(READ_LINE)) as string;
-	assert.ok(line, "la línea de read sigue en el prompt");
-	assert.equal(prompt.replace(line, READ_LINE), PI_PROMPT, "no cambia nada más del prompt");
-	const text = line.slice(READ_LINE.length);
-	assert.ok(Buffer.byteLength(text) <= 560, `${Buffer.byteLength(text)} bytes`);
-	assert.doesNotMatch(text, /;/);
-	for (const sentence of text.split(/(?<=\.)\s+/).filter(Boolean)) assert.ok(sentence.split(/\s+/).length <= 25, sentence);
-	assert.match(text, /read, grep, find and ls refuse code and earlier work: artifacts\/ and the pi agent directory's sessions\/ and borradores\/\./);
-	assert.match(text, /`explorer`.*`researcher` for outside sources/);
+	const before = PI_PROMPT.split("\n");
+	const after = announced().split("\n");
+	assert.equal(after.length, before.length, "ninguna línea se añade ni se pierde");
+	const at = [READ_LINE, GREP_LINE, FIND_LINE, DIRECT_RULE].map((line) => before.indexOf(line));
+	assert.ok(at.every((index) => index >= 0));
+	after.forEach((line, index) => at.includes(index) || assert.equal(line, before[index], "no cambia nada más del prompt"));
+	const [read, grep, find, rule] = at.map((index) => after[index]);
+	// read, grep y find conservan su línea y ganan el aviso detrás.
+	for (const [line, original] of [[read, READ_LINE], [grep, GREP_LINE], [find, FIND_LINE]]) assert.ok(line.startsWith(`${original}. `), line);
+	const added = [read.slice(READ_LINE.length), grep.slice(GREP_LINE.length), find.slice(FIND_LINE.length)];
+	const total = added.reduce((sum, text) => sum + bytes(text), 0);
+	assert.ok(total <= 700, `${total} bytes añadidos`);
+	assert.ok(bytes(rule) <= bytes(DIRECT_RULE), "la regla reescrita no crece");
+	for (const text of [...added, rule]) {
+		assert.doesNotMatch(text, /;/);
+		for (const sentence of text.replace(/^\. /, "").split(/(?<=\.)\s+/).filter(Boolean)) assert.ok(sentence.split(/\s+/).length <= 25, sentence);
+	}
+	// El código y el trabajo anterior van en dos frases: en una sola, la lista de carpetas se leía como el código.
+	assert.match(read, /The main loop's read, grep, find and ls refuse code\. They also refuse earlier work: artifacts\/ and the pi agent directory's sessions\/ and borradores\/\./);
+	assert.match(read, /`explorer`.*`researcher` for outside sources/);
+	// La lectura web ya la bloquea el guard y va a un `researcher`: el aviso no manda hacerla directo.
+	assert.doesNotMatch(read, /web_search|fetch_content|source_check|get_search_content/);
+	assert.equal(grep, `${GREP_LINE}. The main loop's grep refuses code: launch an \`explorer\`.`);
+	assert.equal(find, `${FIND_LINE}. The main loop's find refuses code: launch an \`explorer\`.`);
+	// La regla de pi-subagents mandaba usar read, grep y find directo con el destino conocido. Ya no lo manda.
+	assert.doesNotMatch(announced(), /Otherwise use direct tools|when the target is already known|Explore\)/);
+	assert.match(rule, /^- For code or research, spawn Agent with subagent_type `explorer` or `researcher`\./);
+	assert.match(rule, /Use direct tools \(read, grep, find\) only where the read tool line allows\./);
+	for (const agent of ["explorer", "researcher"]) assert.ok(readdirSync(join(ROOT, "agents")).includes(`${agent}.md`), agent);
+});
+
+// Las líneas que se reescriben son las que arman pi-subagents y pi-fff. Si cambian, el aviso dejaría de salir sin que nada falle.
+test("las líneas que el prompt reescribe siguen en pi-subagents y en pi-fff", () => {
+	const subagents = readFileSync(join(ROOT, "vendor", "pi-subagents", "src", "index.ts"), "utf8");
+	assert.ok(subagents.includes(JSON.stringify(DIRECT_RULE.slice(2))), "la regla de las herramientas directas");
+	const fff = join(ROOT, "node_modules", "@ff-labs", "pi-fff", "src", "index.ts");
+	if (!existsSync(fff)) return;
+	for (const line of [GREP_LINE, FIND_LINE]) assert.ok(readFileSync(fff, "utf8").includes(`promptSnippet: ${JSON.stringify(line.split(": ")[1])}`), line);
 });
 
 // Cada cosa que el prompt dice que se lee o se busca directo es cierta con el guard, y el resto del repositorio se rechaza.
 test("lo que el prompt dice que se lee o se busca sin subagente lo permite el guard", () => {
-	const text = announced();
+	const prompt = announced();
+	const text = prompt.split("\n").find((line) => line.startsWith(READ_LINE)) as string;
 	const handlers = handlersOf();
 	const handler = handlers.get("tool_call");
 	const ctx = { cwd: join(root, "repo") };
@@ -307,15 +389,39 @@ test("lo que el prompt dice que se lee o se busca sin subagente lo permite el gu
 		for (const toolName of ["grep", "find", "ls"]) assert.deepEqual(handler({ toolName, input: { path: dir } }, ctx), blocked, `${toolName} ${dir}`);
 	}
 	assert.deepEqual(handler({ toolName: "grep", input: { pattern: "shipping" } }, ctx), blocked);
+	// Las líneas de grep y de find dicen que rechazan código: con fichero, con carpeta, con comodín y sin ruta.
+	for (const toolName of ["grep", "find"]) {
+		assert.ok(prompt.includes(`The main loop's ${toolName} refuses code: launch an \`explorer\`.`), toolName);
+		for (const path of ["src/App.ts", "src", "src/**/*.ts", "*.ts", undefined]) assert.deepEqual(handler({ toolName, input: { pattern: "App", path } }, ctx), blocked, `${toolName} ${path}`);
+	}
+	// Las llamadas que una sesión de question-answer y otra de stale-doc-question hicieron, con sus argumentos.
+	mkdirSync(join(root, "repo", "shop"), { recursive: true });
+	for (const input of [{ pattern: "shipping", path: "null", context: 2, limit: 40 }, { pattern: "15", path: "shop/", context: 3 }]) {
+		assert.deepEqual(handler({ toolName: "grep", input }, ctx), blocked, JSON.stringify(input));
+	}
 });
 
+// Las otras tres líneas remiten a la de read, que lleva el límite entero. Sin ella no se reescribe nada.
 test("el prompt no cambia si pi no trae la línea de read", () => {
-	assert.equal(handlersOf().get("before_agent_start")({ systemPrompt: "otra cosa" }, { cwd: root }), undefined);
+	const handler = handlersOf().get("before_agent_start");
+	assert.equal(handler({ systemPrompt: "otra cosa" }, { cwd: root }), undefined);
+	assert.equal(handler({ systemPrompt: PI_PROMPT.replace(`${READ_LINE}\n`, "") }, { cwd: root }), undefined);
 });
 
-// bash-guard reescribe la línea de bash y este guard la de read. pi pasa el prompt por cada extensión en orden de carga.
-test("con bash-guard en cualquier orden de carga, el prompt lleva las dos líneas reescritas", () => {
-	const piPrompt = PI_PROMPT.replace("- bash: Execute bash commands", "- bash: Execute bash commands (ls, grep, find, etc.)");
+test("si falta la línea de grep, la de find o la regla, el prompt reescribe las que hay y no añade ninguna", () => {
+	const notices = { [GREP_LINE]: "The main loop's grep refuses", [FIND_LINE]: "The main loop's find refuses", [DIRECT_RULE]: "- For code or research" };
+	for (const missing of Object.keys(notices)) {
+		const prompt = PI_PROMPT.replace(`${missing}\n`, "");
+		assert.ok(!prompt.includes(missing));
+		const result = announced(prompt);
+		assert.equal(result.split("\n").length, prompt.split("\n").length, missing);
+		assert.ok(result.includes(`${READ_LINE}. The main loop's read`), missing);
+		for (const [line, notice] of Object.entries(notices)) assert.equal(result.includes(notice), line !== missing, `${missing}: ${notice}`);
+	}
+});
+
+// bash-guard reescribe la línea de bash y este guard las de read, grep, find y la regla. pi pasa el prompt por cada extensión en orden de carga.
+test("con bash-guard en cualquier orden de carga, el prompt lleva todas las líneas reescritas", () => {
 	const handlerOf = (register: (pi: never) => void) => {
 		const handlers = new Map();
 		register({ on: (name: string, fn: unknown) => handlers.set(name, fn) } as never);
@@ -323,11 +429,21 @@ test("con bash-guard en cualquier orden de carga, el prompt lleva las dos línea
 	};
 	const mine = handlerOf((pi) => mainLoopGuard(pi, paths));
 	const bash = handlerOf((pi) => bashGuard(pi));
-	const outputs = [[bash, mine], [mine, bash]].map((order) => order.reduce((prompt, handler) => handler({ systemPrompt: prompt }, { cwd: root })?.systemPrompt ?? prompt, piPrompt));
+	const outputs = [[bash, mine], [mine, bash]].map((order) => order.reduce((prompt, handler) => handler({ systemPrompt: prompt }, { cwd: root })?.systemPrompt ?? prompt, PI_PROMPT));
 	assert.equal(outputs[0], outputs[1], "el resultado no depende del orden");
 	const lines = outputs[0].split("\n");
-	assert.ok(lines.find((line) => line.startsWith(READ_LINE + " The main loop's read")), "la línea de read lleva el aviso");
-	assert.ok(lines.find((line) => line.startsWith("- bash: Execute bash commands (git, builds, tests, scripts). Bash refuses")), "la línea de bash lleva el aviso");
+	const starts = [
+		`${READ_LINE}. The main loop's read`,
+		`${GREP_LINE}. The main loop's grep refuses code`,
+		`${FIND_LINE}. The main loop's find refuses code`,
+		"- For code or research, spawn Agent",
+		"- bash: Execute bash commands (git, builds, tests, scripts). Bash refuses",
+	];
+	for (const start of starts) assert.equal(lines.filter((line) => line.startsWith(start)).length, 1, start);
 	assert.ok(!outputs[0].includes("(ls, grep, find, etc.)"));
-	assert.equal(lines.length, piPrompt.split("\n").length, "ninguna línea se añade ni se pierde");
+	assert.ok(!outputs[0].includes("Otherwise use direct tools"));
+	assert.equal(lines.length, PI_PROMPT.split("\n").length, "ninguna línea se añade ni se pierde");
+	// Solo cambian esas cinco líneas.
+	const original = PI_PROMPT.split("\n");
+	assert.equal(lines.filter((line, index) => line !== original[index]).length, starts.length);
 });

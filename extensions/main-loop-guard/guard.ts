@@ -269,22 +269,47 @@ function staticPrefix(path: string): string {
 
 // El aviso del prompt de sistema, antes de la primera llamada. Cita los nombres de las listas con las que decide el guard.
 // pi arma la línea de read con este texto, y el aviso va detrás. Los subagentes no lo reciben: no cargan la extensión.
-export const READ_SNIPPET = "- read: Read file contents";
+const READ_SNIPPET = "- read: Read file contents";
+// El agente decide buscar al leer las líneas de grep y de find, que arma pi-fff. Cada una lleva detrás su propio aviso.
+const SEARCH_SNIPPETS = { grep: "- grep: Grep contents", find: "- find: Find files by path or glob" };
+// pi-subagents manda usar read, grep y find directo cuando el destino se conoce. En el bucle principal el guard lo rechaza.
+const DIRECT_RULE =
+	"- For broad codebase exploration or research, spawn Agent with an appropriate subagent_type (e.g. Explore). Otherwise use direct tools (read, grep, find) when the target is already known.";
+const GUARDED_RULE =
+	"- For code or research, spawn Agent with subagent_type `explorer` or `researcher`. Use direct tools (read, grep, find) only where the read tool line allows.";
 
 function listed(items: string[]): string {
 	return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
 }
 
-export function readNotice(): string {
+function readNotice(): string {
 	// De AGENT_SEARCH_AREAS queda lo que no cuenta ya en cualquier sitio: docs/. skills/ vale en toda ruta (inRuleArea).
 	const agentAreas = AGENT_SEARCH_AREAS.filter((dir) => !inRuleArea(join(sep, dir, "x"))).map((dir) => `${dir}/`);
+	// El código y el trabajo anterior van en dos frases. En una sola, el agente leyó la lista de carpetas como todo lo rechazado.
 	return [
-		`The main loop's read, grep, find and ls refuse code and earlier work: artifacts/ and the pi agent directory's ${listed(PRIOR_WORK.map((dir) => `${dir}/`))}.`,
+		`The main loop's ${listed([...LOOKUP_TOOLS])} refuse code.`,
+		`They also refuse earlier work: artifacts/ and the pi agent directory's ${listed(PRIOR_WORK.map((dir) => `${dir}/`))}.`,
 		"Launch an `explorer` for those, or a `researcher` for outside sources.",
 		`Read directly ${[...RULE_FILES].join(", ")}, skills/, .agents/, temporary files, images and pi agent directory markdown, outside earlier work.`,
 		`Read also the ${listed([...WORK_NOTES])} of .agents/artifacts/<work>/ and files the user named.`,
 		`Search directories only in skills/, .agents/ folders, temporary directories and ${listed(agentAreas)} of the pi agent directory.`,
 	].join(" ");
+}
+
+// El prompt con el límite escrito en cada línea que lleva al agente a leer o a buscar. Cada línea se compara entera.
+// Las otras remiten a la de read, que lleva el límite completo: sin ella no cambia nada. Una línea que falta se salta.
+export function announce(systemPrompt: string): string | undefined {
+	const lines = systemPrompt.split("\n");
+	const read = lines.indexOf(READ_SNIPPET);
+	if (read < 0) return undefined;
+	lines[read] = `${READ_SNIPPET}. ${readNotice()}`;
+	for (const [tool, snippet] of Object.entries(SEARCH_SNIPPETS)) {
+		const at = lines.indexOf(snippet);
+		if (at >= 0) lines[at] = `${snippet}. The main loop's ${tool} refuses code: launch an \`explorer\`.`;
+	}
+	const rule = lines.indexOf(DIRECT_RULE);
+	if (rule >= 0) lines[rule] = GUARDED_RULE;
+	return lines.join("\n");
 }
 
 export function readReason(toolName: string, input: unknown, cwd: string, scope: ReadScope): string | null {

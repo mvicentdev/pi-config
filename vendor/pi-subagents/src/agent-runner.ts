@@ -1054,7 +1054,7 @@ export async function runAgent(
   // on counts as this run's output (a fresh session, so usually 0).
   const startLen = session.messages.length;
   try {
-    await session.prompt(effectivePrompt);
+    await runInChildSessionContext(() => session.prompt(effectivePrompt));
   } finally {
     unsubTurns();
     collector.unsubscribe();
@@ -1112,7 +1112,7 @@ export async function resumeAgent(
     : () => {};
 
   try {
-    await session.prompt(prompt);
+    await runInChildSessionContext(() => session.prompt(prompt));
   } finally {
     collector.unsubscribe();
     unsubEvents();

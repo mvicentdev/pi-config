@@ -45,7 +45,7 @@ Un `AGENTS.md` personal previo pasa a `APPEND_SYSTEM.md`.
 |---|---|
 | `advisor` | `/advisor`: el agente consulta a un modelo más capaz en los pasos decisivos |
 | `bash-guard` | En el bucle principal, rechaza leer y buscar ficheros de un repositorio con bash |
-| `cache-retention` | Caché de prompt de 1 hora, salvo que el usuario exporte otro `PI_CACHE_RETENTION` |
+| `cache-retention` | En el bucle principal, caché de prompt de 1 hora. Los subagentes usan la de 5 minutos. Un `PI_CACHE_RETENTION` propio se respeta |
 | `credentials-guard` | Rechaza leer `~/.zshrc`, que guarda credenciales, también en los subagentes |
 | `feedback-reminder` | Fija cómo escribe el agente al usuario y lo recuerda en cada mensaje |
 | `inline-skills` | Invoca skills con `/skill:nombre` en mitad del mensaje |

@@ -183,7 +183,7 @@ export async function runMentionClone(opts: MentionCloneOptions): Promise<Mentio
 
     // User text first, reminder after — the order Claude Code's attachment
     // renderer produces, where the reminder trails the message it is about.
-    await session.prompt(`${message}\n\n${agentMentionReminder(type)}`);
+    await runInChildSessionContext(() => session!.prompt(`${message}\n\n${agentMentionReminder(type)}`));
   } catch (err) {
     return { spawned, error: err instanceof Error ? err.message : String(err) };
   } finally {

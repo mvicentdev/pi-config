@@ -9,12 +9,15 @@ import {
 	DEFAULT_SCRATCH,
 	EDIT_REASON,
 	editReason,
+	launchReason,
 	prepareLaunch,
 	READ_REASON,
 	type ReadScope,
 	readReason,
+	sessionHistory,
 	STOP_LINE,
 	toolCallReason,
+	WEB_REASON,
 } from "./guard.ts";
 
 // Un repositorio de verdad (con .git) y un directorio de notas fuera de él, en un temporal.
@@ -398,4 +401,98 @@ test("el aviso de lectura manda a un explorer o un researcher en frases cortas",
 test("el aviso manda el cambio a un worker en dos frases", () => {
 	assert.match(EDIT_REASON, /`worker` subagent/);
 	assert.equal(EDIT_REASON.split(/(?<=\.)\s+/).length, 2);
+});
+
+// Entradas de sesión como las guarda pi: el mensaje del usuario, la llamada del asistente y el resultado de la herramienta.
+const user = (content: unknown) => ({ type: "message", message: { role: "user", content } });
+const call = (name: string, args: unknown, id = "c") => ({ type: "message", message: { role: "assistant", content: [{ type: "toolCall", id, name, arguments: args }] } });
+const result = (toolName: string, text: string, extra: Record<string, unknown> = {}, id = "c") => ({
+	type: "message",
+	message: { role: "toolResult", toolCallId: id, toolName, content: [{ type: "text", text }], isError: false, ...extra },
+});
+const historyAt = (cwd: string, ...entries: unknown[]): ReadScope => ({ ...scope, history: () => sessionHistory(entries, cwd, agentDir, root) });
+const withHistory = (...entries: unknown[]): ReadScope => historyAt(repo, ...entries);
+
+test("bloquea las herramientas web del bucle principal con el mensaje del researcher", () => {
+	for (const name of ["web_search", "fetch_content", "source_check", "get_search_content"]) {
+		assert.equal(toolCallReason(name, { query: "x", url: "https://a.dev/x", responseId: "r" }, repo, undefined, withHistory()), WEB_REASON, name);
+	}
+	assert.match(WEB_REASON, /`researcher`/);
+});
+
+test("deja fetch_content de las URL que el usuario escribió y bloquea las demás", () => {
+	const scoped = withHistory(user("Lee https://a.dev/x y (https://b.dev/y)."), user([{ type: "text", text: "y https://c.dev/z" }]));
+	for (const input of [{ url: "https://a.dev/x" }, { urls: ["https://a.dev/x", "https://b.dev/y", "https://c.dev/z"] }]) {
+		assert.equal(toolCallReason("fetch_content", input, repo, undefined, scoped), null, JSON.stringify(input));
+	}
+	for (const input of [{ url: "https://evil.dev/x" }, { urls: ["https://a.dev/x", "https://evil.dev"] }, { url: "https://a.dev" }, { url: "https://a.dev/x/more" }, {}]) {
+		assert.equal(toolCallReason("fetch_content", input, repo, undefined, scoped), WEB_REASON, JSON.stringify(input));
+	}
+	// Un mensaje inyectado o el cuerpo de una skill no cuentan como mensaje del usuario.
+	const fake = withHistory(user("──── From: orca (mail) ────\nhttps://a.dev/x"), user('<skill name="s" location="/x/SKILL.md">\nhttps://b.dev/y\n</skill>\n\nHola'));
+	assert.equal(toolCallReason("fetch_content", { url: "https://a.dev/x" }, repo, undefined, fake), WEB_REASON);
+	assert.equal(toolCallReason("fetch_content", { url: "https://b.dev/y" }, repo, undefined, fake), WEB_REASON);
+});
+
+test("deja get_search_content solo sobre el resultado de un fetch_content", () => {
+	// pi-web-access guarda el id en details.responseId de cada resultado de fetch_content que almacena contenido.
+	const scoped = withHistory(
+		user("Lee https://a.dev/x"),
+		result("fetch_content", 'stored as responseId "abc123".', { details: { responseId: "abc123", urls: ["https://a.dev/x"] } }),
+		result("fetch_content", 'nothing about "xyz789"', { details: { urls: ["https://a.dev/x"] } }),
+		result("web_search", 'responseId "zzz999"', { details: { responseId: "zzz999" } }),
+	);
+	assert.equal(toolCallReason("get_search_content", { responseId: "abc123", urlIndex: 0 }, repo, undefined, scoped), null);
+	for (const responseId of ["zzz999", "", "abc", "c1", "https://a.dev/x", "xyz789", "urls"]) {
+		assert.equal(toolCallReason("get_search_content", { responseId }, repo, undefined, scoped), WEB_REASON, responseId);
+	}
+});
+
+test("bloquea un Agent hasta que el historial lee bien el docs/ORCHESTRATION.md instalado y da su ruta", () => {
+	const installed = join(agentDir, "docs", "ORCHESTRATION.md");
+	writeFileSync(installed, "x\n");
+	const launch = { subagent_type: "worker", prompt: "x" };
+	const reason = toolCallReason("Agent", launch, repo, undefined, withHistory());
+	assert.ok(reason?.includes(installed), String(reason));
+	assert.match(reason ?? "", /^Blocked before launching: /);
+	const read = (path: string, extra: Record<string, unknown> = {}, resultId = "c") => [call("read", { path }), result("read", "x", extra, resultId)];
+	// Se abre con una lectura sin error del fichero instalado: absoluta, con ~, relativa a la sesión o por su ruta real.
+	for (const [cwd, path] of [[repo, installed], [repo, "~/agent/docs/ORCHESTRATION.md"], [agentDir, "docs/ORCHESTRATION.md"], [repo, "docs/ORCHESTRATION.md"]]) {
+		assert.equal(toolCallReason("Agent", launch, repo, undefined, historyAt(cwd, ...read(path))), null, `${cwd} ${path}`);
+	}
+	// Sigue cerrado con otro fichero, otro checkout, una lectura bloqueada o con error, sin resultado o con el resultado de otra llamada.
+	const closed: unknown[][] = [
+		read("docs/design.md"),
+		read("/x/other-checkout/docs/ORCHESTRATION.md"),
+		read(installed, { isError: true, content: [{ type: "text", text: "Blocked before reading: x" }] }),
+		[call("read", { path: installed })],
+		read(installed, {}, "other"),
+		[call("grep", { path: installed }), result("grep", "x")],
+	];
+	for (const entries of closed) {
+		assert.equal(toolCallReason("Agent", { resume: "w1", prompt: "x" }, repo, undefined, historyAt(agentDir, ...entries)), reason, JSON.stringify(entries));
+	}
+});
+
+// T3 Code lanza subagentes con su herramienta MCP delegate_task, con prefijo t3-code o t3_code. Sus hilos de primer nivel no esperan.
+test("delegate_task de T3 Code espera a la lectura de docs/ORCHESTRATION.md como un Agent", () => {
+	const installed = join(agentDir, "docs", "ORCHESTRATION.md");
+	writeFileSync(installed, "x\n");
+	const input = { prompt: "x" };
+	const readDone = [call("read", { path: installed }), result("read", "x")];
+	for (const name of ["mcp__t3-code__delegate_task", "mcp__t3_code__delegate_task"]) {
+		assert.equal(toolCallReason(name, input, repo, undefined, withHistory()), launchReason(agentDir), name);
+		assert.equal(toolCallReason(name, input, repo, undefined, withHistory(...readDone)), null, name);
+	}
+	for (const name of ["mcp__t3-code__t3_thread_launch", "mcp__t3_code__create_threads", "delegate_task_x", "mcp__t3-code__delegate_tasks"]) {
+		assert.equal(toolCallReason(name, input, repo, undefined, withHistory()), null, name);
+	}
+	// prepareLaunch acaba el task de delegate_task con STOP_LINE una sola vez y no lo pasa a primer plano.
+	const delegated: Record<string, unknown> = { task: "Do it.  ", mode: "async" };
+	prepareLaunch("mcp__t3-code__delegate_task", delegated);
+	prepareLaunch("mcp__t3_code__delegate_task", delegated);
+	assert.deepEqual(delegated, { task: `Do it.\n\n${STOP_LINE}`, mode: "async" });
+	const other: Record<string, unknown> = { task: "x" };
+	prepareLaunch("mcp__t3-code__t3_thread_launch", other);
+	assert.deepEqual(other, { task: "x" });
 });

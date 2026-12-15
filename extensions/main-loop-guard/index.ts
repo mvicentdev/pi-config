@@ -16,9 +16,7 @@
 // inline-skills carga antes y antepone bloques <skill>. Se quitan para quedarse con lo que escribió el usuario.
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { injected } from "../shared/injected.ts";
-import { DEFAULT_SCRATCH, prepareLaunch, toolCallReason } from "./guard.ts";
-
-const SKILL_BLOCK = /<skill\s[^>]*>[\s\S]*?<\/skill>\s*/g;
+import { DEFAULT_SCRATCH, prepareLaunch, SKILL_BLOCK, sessionHistory, toolCallReason } from "./guard.ts";
 
 export interface GuardPaths {
 	agentDir?: string;
@@ -32,7 +30,8 @@ export default function mainLoopGuard(pi: ExtensionAPI, paths: GuardPaths = {}) 
 	});
 	pi.on("tool_call", (event, ctx) => {
 		prepareLaunch(event.toolName, event.input);
-		const scope = { agentDir: paths.agentDir ?? getAgentDir(), scratch: paths.scratch ?? DEFAULT_SCRATCH, userText };
+		const agentDir = paths.agentDir ?? getAgentDir();
+		const scope = { agentDir, scratch: paths.scratch ?? DEFAULT_SCRATCH, userText, history: () => sessionHistory(ctx.sessionManager.getBranch(), ctx.cwd, agentDir) };
 		const reason = toolCallReason(event.toolName, event.input, ctx.cwd, undefined, scope);
 		return reason ? { block: true, reason } : undefined;
 	});

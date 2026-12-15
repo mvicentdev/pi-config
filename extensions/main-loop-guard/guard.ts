@@ -2,6 +2,7 @@ import { existsSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { injected } from "../shared/injected.ts";
 
 export const EDIT_REASON =
 	"Blocked before writing: the main loop does not change code or tests in a repository. Hand this change to a `worker` subagent with a complete brief: the goal, the exact paths, what stays untouched and the command that proves it.";
@@ -9,17 +10,27 @@ export const EDIT_REASON =
 export const READ_REASON =
 	"Blocked before reading: launch an `explorer` for code and earlier work, or a `researcher` for outside sources, with a self-contained prompt. Read directly only AGENTS.md, CLAUDE.md, SKILL.md, files in skills/, files in .agents/ outside artifacts/, and markdown in the pi agent directory outside sessions/ and borradores/. Read also the notes.md and register.md of .agents/artifacts/<work>/, temporary files, images and a file the user named. Search only inside skills/, a folder of .agents/ other than artifacts/, a temporary directory, or the docs/ and skills/ of the pi agent directory.";
 
+export const WEB_REASON =
+	"Blocked before reading: a `researcher` subagent does web reading. Launch one with the question.";
+
+export const launchReason = (agentDir: string) =>
+	`Blocked before launching: read ${join(agentDir, "docs", "ORCHESTRATION.md")} first, then launch again.`;
+
 export const STOP_LINE = "Stop and report any fact that breaks this plan.";
 
 // pi deja cambiar event.input en tool_call, y el Agent corre con la entrada cambiada. Por eso se corrige y no se bloquea.
 // Cada Agent, nuevo o reanudado, corre en primer plano y acaba con STOP_LINE.
 // Una definición de agente con run_in_background: true gana a la entrada. Ninguna de agents/ lo fija.
+// delegate_task de T3 Code lleva el encargo en task y también acaba con STOP_LINE, pero conserva su modo.
 export function prepareLaunch(toolName: string, input: unknown): void {
-	if (toolName !== "Agent" || !input || typeof input !== "object") return;
+	const delegate = toolName.endsWith("__delegate_task");
+	if ((toolName !== "Agent" && !delegate) || !input || typeof input !== "object") return;
 	const fields = input as Record<string, unknown>;
-	fields.run_in_background = false;
-	if (typeof fields.prompt !== "string" || fields.prompt.trimEnd().endsWith(STOP_LINE)) return;
-	fields.prompt = `${fields.prompt.trimEnd()}\n\n${STOP_LINE}`;
+	if (!delegate) fields.run_in_background = false;
+	const key = delegate ? "task" : "prompt";
+	const text = fields[key];
+	if (typeof text !== "string" || text.trimEnd().endsWith(STOP_LINE)) return;
+	fields[key] = `${text.trimEnd()}\n\n${STOP_LINE}`;
 }
 
 const WRITE_TOOLS = new Set(["edit", "write"]);
@@ -77,11 +88,66 @@ export function lspFixReason(input: Record<string, unknown>, cwd: string): strin
 // Lo que el bucle principal lee sin subagente. agentDir es el directorio de pi (getAgentDir).
 // scratch son los temporales: sus notas y el registro que pi deja al truncar la salida de bash ($TMPDIR/pi-bash-*.log).
 // userText es el último mensaje del usuario. home sustituye a ~ en las pruebas.
+// history da lo que la sesión ya hizo. Se pide solo para las herramientas web y el Agent.
 export interface ReadScope {
 	agentDir: string;
 	scratch: string[];
 	userText?: string;
 	home?: string;
+	history?: () => History;
+}
+
+// Los mensajes del usuario sin skills expandidas ni mensajes inyectados, si la sesión leyó el docs/ORCHESTRATION.md instalado,
+// y los responseId de fetch_content, los únicos que get_search_content abre.
+export interface History {
+	userTexts: string[];
+	orchestrationRead: boolean;
+	fetched: Set<string>;
+}
+
+// inline-skills antepone bloques <skill> al mensaje del usuario. Se quitan para quedarse con lo que escribió él.
+export const SKILL_BLOCK = /<skill\s[^>]*>[\s\S]*?<\/skill>\s*/g;
+
+// entries son las entradas de la rama de la sesión (ctx.sessionManager.getBranch()).
+// Una read cuenta si su ruta llega al docs/ORCHESTRATION.md de agentDir y su resultado, con el mismo toolCallId, no es un error.
+// pi-web-access deja el id del contenido guardado en details.responseId del resultado de fetch_content.
+export function sessionHistory(entries: any[], cwd: string, agentDir: string, home: string = homedir()): History {
+	const history: History = { userTexts: [], orchestrationRead: false, fetched: new Set() };
+	const doc = realLocation(join(agentDir, "docs", "ORCHESTRATION.md"));
+	const docReads = new Set<string>();
+	for (const { type, message } of entries) {
+		if (type !== "message") continue;
+		if (message.role === "user") {
+			const parts = typeof message.content === "string" ? [message.content] : message.content.map((block: any) => block.text ?? "");
+			const text = parts.join("\n");
+			if (!injected(text)) history.userTexts.push(text.replace(SKILL_BLOCK, ""));
+		} else if (message.role === "assistant" && Array.isArray(message.content)) {
+			for (const block of message.content) {
+				const path = block.arguments?.path;
+				if (block.type === "toolCall" && block.name === "read" && typeof path === "string" && realLocation(absolute(path, cwd, home)) === doc) docReads.add(block.id);
+			}
+		} else if (message.role === "toolResult" && !message.isError) {
+			if (docReads.has(message.toolCallId)) history.orchestrationRead = true;
+			const id = message.details?.responseId;
+			if (message.toolName === "fetch_content" && typeof id === "string" && id) history.fetched.add(id);
+		}
+	}
+	return history;
+}
+
+const WEB_TOOLS = new Set(["web_search", "fetch_content", "source_check", "get_search_content"]);
+
+// fetch_content pasa si cada URL pedida está escrita tal cual en un mensaje del usuario, como el fichero nombrado.
+// get_search_content pasa si su responseId salió de un fetch_content. Si no, solo lo reúne un `researcher`.
+function webReason(toolName: string, fields: Record<string, unknown>, history: History): string | null {
+	if (toolName === "fetch_content") {
+		const urls = (Array.isArray(fields.urls) && fields.urls.length ? fields.urls : [fields.url]).map((url) => (typeof url === "string" ? url.trim() : ""));
+		if (urls.every((url) => url && history.userTexts.some((text) => mentions(text, url, true)))) return null;
+	} else if (toolName === "get_search_content") {
+		const id = fields.responseId;
+		if (typeof id === "string" && history.fetched.has(id)) return null;
+	}
+	return WEB_REASON;
 }
 
 export const DEFAULT_SCRATCH = ["/tmp", "/private/tmp", tmpdir()];
@@ -224,6 +290,10 @@ export function toolCallReason(
 	if (!input || typeof input !== "object") return null;
 	const fields = input as Record<string, unknown>;
 	if (toolName === "lsp_fix") return lspFixReason(fields, cwd);
+	const history = (scope: ReadScope) => scope.history?.() ?? sessionHistory([], cwd, scope.agentDir, home);
+	if (scope && WEB_TOOLS.has(toolName)) return webReason(toolName, fields, history(scope));
+	// T3 Code lanza subagentes con la herramienta MCP delegate_task (mcp__t3-code__ o mcp__t3_code__).
+	if (scope && (toolName === "Agent" || toolName.endsWith("__delegate_task"))) return history(scope).orchestrationRead ? null : launchReason(scope.agentDir);
 	if (scope && LOOKUP_TOOLS.has(toolName)) return readReason(toolName, fields, cwd, { ...scope, home: scope.home ?? home });
 	return editReason(toolName, fields.path, cwd, home);
 }

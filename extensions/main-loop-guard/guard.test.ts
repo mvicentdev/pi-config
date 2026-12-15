@@ -9,6 +9,7 @@ import {
 	DEFAULT_SCRATCH,
 	EDIT_REASON,
 	editReason,
+	launchReason,
 	prepareLaunch,
 	READ_REASON,
 	type ReadScope,
@@ -471,4 +472,27 @@ test("bloquea un Agent hasta que el historial lee bien el docs/ORCHESTRATION.md 
 	for (const entries of closed) {
 		assert.equal(toolCallReason("Agent", { resume: "w1", prompt: "x" }, repo, undefined, historyAt(agentDir, ...entries)), reason, JSON.stringify(entries));
 	}
+});
+
+// T3 Code lanza subagentes con su herramienta MCP delegate_task, con prefijo t3-code o t3_code. Sus hilos de primer nivel no esperan.
+test("delegate_task de T3 Code espera a la lectura de docs/ORCHESTRATION.md como un Agent", () => {
+	const installed = join(agentDir, "docs", "ORCHESTRATION.md");
+	writeFileSync(installed, "x\n");
+	const input = { prompt: "x" };
+	const readDone = [call("read", { path: installed }), result("read", "x")];
+	for (const name of ["mcp__t3-code__delegate_task", "mcp__t3_code__delegate_task"]) {
+		assert.equal(toolCallReason(name, input, repo, undefined, withHistory()), launchReason(agentDir), name);
+		assert.equal(toolCallReason(name, input, repo, undefined, withHistory(...readDone)), null, name);
+	}
+	for (const name of ["mcp__t3-code__t3_thread_launch", "mcp__t3_code__create_threads", "delegate_task_x", "mcp__t3-code__delegate_tasks"]) {
+		assert.equal(toolCallReason(name, input, repo, undefined, withHistory()), null, name);
+	}
+	// prepareLaunch acaba el task de delegate_task con STOP_LINE una sola vez y no lo pasa a primer plano.
+	const delegated: Record<string, unknown> = { task: "Do it.  ", mode: "async" };
+	prepareLaunch("mcp__t3-code__delegate_task", delegated);
+	prepareLaunch("mcp__t3_code__delegate_task", delegated);
+	assert.deepEqual(delegated, { task: `Do it.\n\n${STOP_LINE}`, mode: "async" });
+	const other: Record<string, unknown> = { task: "x" };
+	prepareLaunch("mcp__t3-code__t3_thread_launch", other);
+	assert.deepEqual(other, { task: "x" });
 });

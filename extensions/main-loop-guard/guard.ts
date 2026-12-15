@@ -21,12 +21,16 @@ export const STOP_LINE = "Stop and report any fact that breaks this plan.";
 // pi deja cambiar event.input en tool_call, y el Agent corre con la entrada cambiada. Por eso se corrige y no se bloquea.
 // Cada Agent, nuevo o reanudado, corre en primer plano y acaba con STOP_LINE.
 // Una definición de agente con run_in_background: true gana a la entrada. Ninguna de agents/ lo fija.
+// delegate_task de T3 Code lleva el encargo en task y también acaba con STOP_LINE, pero conserva su modo.
 export function prepareLaunch(toolName: string, input: unknown): void {
-	if (toolName !== "Agent" || !input || typeof input !== "object") return;
+	const delegate = toolName.endsWith("__delegate_task");
+	if ((toolName !== "Agent" && !delegate) || !input || typeof input !== "object") return;
 	const fields = input as Record<string, unknown>;
-	fields.run_in_background = false;
-	if (typeof fields.prompt !== "string" || fields.prompt.trimEnd().endsWith(STOP_LINE)) return;
-	fields.prompt = `${fields.prompt.trimEnd()}\n\n${STOP_LINE}`;
+	if (!delegate) fields.run_in_background = false;
+	const key = delegate ? "task" : "prompt";
+	const text = fields[key];
+	if (typeof text !== "string" || text.trimEnd().endsWith(STOP_LINE)) return;
+	fields[key] = `${text.trimEnd()}\n\n${STOP_LINE}`;
 }
 
 const WRITE_TOOLS = new Set(["edit", "write"]);
@@ -288,7 +292,8 @@ export function toolCallReason(
 	if (toolName === "lsp_fix") return lspFixReason(fields, cwd);
 	const history = (scope: ReadScope) => scope.history?.() ?? sessionHistory([], cwd, scope.agentDir, home);
 	if (scope && WEB_TOOLS.has(toolName)) return webReason(toolName, fields, history(scope));
-	if (scope && toolName === "Agent") return history(scope).orchestrationRead ? null : launchReason(scope.agentDir);
+	// T3 Code lanza subagentes con la herramienta MCP delegate_task (mcp__t3-code__ o mcp__t3_code__).
+	if (scope && (toolName === "Agent" || toolName.endsWith("__delegate_task"))) return history(scope).orchestrationRead ? null : launchReason(scope.agentDir);
 	if (scope && LOOKUP_TOOLS.has(toolName)) return readReason(toolName, fields, cwd, { ...scope, home: scope.home ?? home });
 	return editReason(toolName, fields.path, cwd, home);
 }

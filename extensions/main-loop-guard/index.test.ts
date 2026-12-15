@@ -89,6 +89,17 @@ test("el bucle principal no lanza ni reanuda un Agent sin haber leído docs/ORCH
 	assert.equal(handler(agent(), withSession(call("read", { path: ORCHESTRATION }), done("read"))), undefined);
 });
 
+test("el bucle principal no delega en T3 Code sin haber leído docs/ORCHESTRATION.md, y abre hilos de primer nivel", () => {
+	const handler = toolCall();
+	for (const toolName of ["mcp__t3-code__delegate_task", "mcp__t3_code__delegate_task"]) {
+		const blocked = handler({ toolName, input: { prompt: "x" } }, withSession(user("hola")));
+		assert.equal(blocked?.block, true, toolName);
+		assert.ok(blocked.reason.includes(ORCHESTRATION), blocked.reason);
+		assert.equal(handler({ toolName, input: { prompt: "x" } }, withSession(call("read", { path: ORCHESTRATION }), done("read"))), undefined, toolName);
+	}
+	assert.equal(handler({ toolName: "mcp__t3-code__t3_thread_launch", input: { prompt: "x" } }, withSession(user("hola"))), undefined);
+});
+
 test("el bucle principal no lee, busca ni lista código de un repositorio", () => {
 	const handler = toolCall();
 	const ctx = { cwd: join(root, "repo") };

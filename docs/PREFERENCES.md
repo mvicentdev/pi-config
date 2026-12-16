@@ -48,9 +48,11 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - An article suits reading about code or a technical topic, and an explainer suits a product situation or a user story.
 - An article reads like print: one column on a plain background, with a visual only where the text needs it.
 - A dashboard or a report follows the article's plain surfaces. An interface mockup follows the product it shows.
-- A decision page shows only what is decided: one section per decision, three to five short rules and one animated scene.
-- Each open proposal takes its own page, with «Propuesta abierta» above its title and its pending question in a dashed box.
-- A proposal moves to the decision page once it is decided.
+- A decision page gathers the settled product decisions of one subject. A proposal page holds one decision still open.
+- A decision page keeps the article's plain surfaces and Literata. Each decision gets its own section and one animated scene.
+- Each decision states three to five short decision rules, and the page shows nothing still open.
+- A proposal page carries «Propuesta abierta» above its title and its pending question in a dashed box.
+- Once decided, a proposal moves into the decision page and its own page is deleted.
 - An explainer takes a character from its subject: two or three colours of its own and a large title.
 - A shape from the subject marks each section of an explainer, never a label or a number.
 - An explainer has depth. A tinted background, raised panels with a soft shadow and a strong accent mark what matters.
@@ -59,7 +61,7 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - The trendy alternative stays out too: cream paper, mono labels, terracotta or sage.
 - Spacing, rules and type sizes separate the content. A card holds one repeated item and never sits inside another.
 - The main content takes the largest area. Secondary details stay compact.
-- One text family sets each page, headings included. Decision and proposal pages add DM Sans for rules, labels and navigation. Literata sets text read top to bottom, such as an article, a guide or a report.
+- One text family sets each page, headings included. Decision and proposal pages add DM Sans for decision rules, labels and navigation. Literata sets text read top to bottom, such as an article, a guide or a report.
 - IBM Plex Sans sets dense technical content, such as dashboards or a report led by its tables. DM Sans sets explainers, short pages and interface mockups.
 - Geist Mono sets only code, commands and literal values. Fonts load from Google Fonts with a system fallback, the only outside request a page makes.
 - A code sample shows syntax highlighting as in a code editor, in both themes. Spans inside the page colour it, with no library.
@@ -76,7 +78,7 @@ A visual earns its place when the reader understands faster with it than with th
 - Fewer than four values stay as figures in the text. More than fifteen categories go in a table.
 - A chart holds six series at most, labels few values directly and states its conclusion in one sentence.
 - Labels, strokes or shapes tell series and states apart, never colour alone.
-- An estimate shows as a dashed line with its range, apart from the measured data.
+- An estimate shows as a dashed line with its range, apart from the measured data. A dashed box marks only a pending question.
 - A product situation or a user story gets a realistic, detailed drawing of its scene, people and screens.
 - In an explainer, drawings share one vocabulary: one line weight, one light direction and shading that gives volume.
 - A visual shows only the names, figures and states the facts hold. A missing fact becomes a generic shape.
@@ -90,7 +92,7 @@ A visual earns its place when the reader understands faster with it than with th
 
 The content picks the components, so the layout changes from page to page.
 
-- A heading is a short, plain noun phrase, with no label, number, subtitle or badge around it.
+- A heading is a short, plain noun phrase, with no label, number, subtitle or badge around it. The «Propuesta abierta» label of a proposal page is the one exception.
 - The text teaches in a neutral register. A guide sets the context before its steps.
 - Each component earns its place through the content it shows. Generic UI patterns stay out.
 - The copy speaks of the reader's task, never of the tools, the stack or the instructions behind the page.

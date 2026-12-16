@@ -410,3 +410,52 @@ test("ningún subagente carga la extensión", () => {
 	}
 	assert.equal(JSON.parse(readFileSync(join(ROOT, "subagents.json"), "utf8")).disableDefaultAgents, true);
 });
+
+// T3 Code despierta al bucle principal con un mensaje de usuario al acabar un hilo hijo.
+const wake = (title: string, summary: string, status = "completed") =>
+	`Delegated task task-1 (${title}) in child thread thread:delegated-task:abc [${status}]:\n${summary}`;
+const delegate = (s: ReturnType<typeof session>, title: string) => s.run("mcp__t3-code__delegate_task", { title, task: "Revisa." });
+
+test("un hilo verifier que pasa deja publicar como un verifier nativo", () => {
+	const s = session();
+	s.edit();
+	delegate(s, "verifier: revisar (el cambio)");
+	s.say(wake("verifier: revisar (el cambio)", "Verdict: pass\n\nSin hallazgos."), "rpc");
+	s.say();
+	assert.equal(s.push(), undefined);
+});
+
+test("un despertar no es el visto bueno del usuario", () => {
+	const s = session();
+	s.edit();
+	delegate(s, "verifier: revisar");
+	s.say(wake("verifier: revisar", "Verdict: pass"), "rpc");
+	assert.deepEqual(s.push(), NO_GO);
+});
+
+test("un despertar de worker o explorer con Verdict: pass no deja publicar", () => {
+	for (const title of ["worker: arreglar", "explorer: mirar"]) {
+		const s = session();
+		s.edit();
+		delegate(s, title);
+		s.say(wake(title, "Verdict: pass"), "rpc");
+		s.say();
+		assert.deepEqual(s.push(), REFUSED, title);
+	}
+});
+
+test("un hilo verifier no cubre un cambio hecho mientras corría, ni uno que falla o sin lanzamiento", () => {
+	const s = session();
+	delegate(s, "verifier: revisar");
+	s.edit();
+	s.say(wake("verifier: revisar", "Verdict: pass"), "rpc");
+	s.say();
+	assert.deepEqual(s.push(), REFUSED);
+	s.say(wake("verifier: otro", "Verdict: pass"), "rpc");
+	s.say();
+	assert.deepEqual(s.push(), REFUSED);
+	delegate(s, "verifier: revisar");
+	s.say(wake("verifier: revisar", "Verdict: pass", "failed"), "rpc");
+	s.say();
+	assert.deepEqual(s.push(), REFUSED);
+});

@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { isT3Child } from "../shared/t3.ts";
 import { DIRECTORY } from "./location.ts";
 
 export const FEEDBACK = readFileSync(join(DIRECTORY, "FEEDBACK.md"), "utf8").trim().replaceAll("{dir}", DIRECTORY);
@@ -13,6 +14,8 @@ export const REMINDER =
 	"<system-reminder>Reply in Castilian Spanish and apply the Feedback rules of your instructions: the answer first, each fact once, one fact per sentence, plain words, and at most 40 words of prose for an answer or a question, 60 for finished work or a request for go and 120 for any other report.</system-reminder>";
 
 export default function feedbackReminder(pi: ExtensionAPI) {
+	// Un hilo hijo de T3 Code es un relevo: su respuesta es el informe del Agent interno, tal cual. Estas reglas lo reescribirían.
+	if (isT3Child()) return;
 	pi.on("before_agent_start", (event) => ({ systemPrompt: `${event.systemPrompt}\n\n${FEEDBACK}` }));
 
 	// `context` recibe un clon: el recordatorio no llega a la sesión guardada ni a la pantalla.

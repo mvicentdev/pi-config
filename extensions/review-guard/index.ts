@@ -7,6 +7,7 @@
 // Tampoco bastaba escribir que se publica solo con el visto bueno del usuario.
 // Tras el último cambio debe llegar un mensaje del usuario, y la fusión en la rama por defecto también publica.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { parseWake, relayRole } from "../shared/t3.ts";
 import {
 	agentFromToolResult,
 	agentTypes,
@@ -38,6 +39,11 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 		// El tipo de cada agente por su id. Un Agent con resume reanuda ese tipo, no el de subagent_type.
 		let types = new Map<string, string>();
 		const isWorker = (type: unknown) => String(type).toLowerCase() === "worker";
+		// En T3 Code un verifier corre en un hilo hijo lanzado con delegate_task, y su final llega como despertar por input.
+		// El despertar no trae el id de la llamada, así que el lanzamiento se casa por título: cola por título, el más antiguo primero.
+		const pendingLaunch = new Map<string, { title: string; at: number }>();
+		const launches = new Map<string, number[]>();
+		const isDelegate = (toolName: string) => /__delegate_task$/.test(toolName);
 		// Un worker en cola que se para, o uno que se para al crear su worktree, no avisa al acabar.
 		// Al publicar, pi-subagents dice cuáles siguen en cola o en marcha. Sin registro cuentan solo los eventos.
 		// Un worker que ya no corre pudo editar ficheros. Su subagents:failed llega tarde, así que cuenta ya como cambio.
@@ -68,6 +74,10 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 		// input dice el origen: "extension" viene de sendUserMessage. Orca pega en la terminal, y lo delata su cabecera.
 		pi.on("input", (event) => {
 			if (event.source !== "extension" && !injected(event.text)) state.speak(now());
+			// Solo un hilo lanzado como verifier cuenta. Un Verdict: pass bajo otro título no desbloquea.
+			const wake = parseWake(event.text);
+			const startedAt = wake && relayRole(wake.title) === "verifier" ? launches.get(wake.title)?.shift() : undefined;
+			if (wake && startedAt !== undefined) applyAgent(state, { type: "verifier", status: wake.status, report: wake.summary, startedAt, completedAt: now() });
 			return undefined;
 		});
 
@@ -77,6 +87,7 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 			const resumed = typeof input.resume === "string" && input.resume ? (types.get(input.resume) ?? "worker") : undefined;
 			const worker = event.toolName === "Agent" && isWorker(resumed ?? input.subagent_type);
 			if (changesFiles(event.toolName, input) || worker) running.add(event.toolCallId);
+			if (isDelegate(event.toolName) && relayRole(String(input.title ?? "")) === "verifier") pendingLaunch.set(event.toolCallId, { title: String(input.title), at: now() });
 			if (event.toolName !== "bash") return undefined;
 			const command = String(input.command ?? "");
 			if (!publishes(command) && !mergesIntoDefault(command, ctx.cwd, git)) return undefined;
@@ -86,7 +97,10 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 		});
 
 		pi.on("tool_result", (event) => {
+			const launch = pendingLaunch.get(event.toolCallId);
+			pendingLaunch.delete(event.toolCallId);
 			if (event.isError) return undefined;
+			if (launch) launches.set(launch.title, [...(launches.get(launch.title) ?? []), launch.at]);
 			if (changesFiles(event.toolName, event.input)) state.change(now());
 			if (event.toolName === "Agent") {
 				const { agentId, subagentType } = (event.details ?? {}) as Record<string, unknown>;
@@ -100,6 +114,7 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 		// Una llamada bloqueada no llega a tool_result, pero sí a tool_execution_end.
 		pi.on("tool_execution_end", (event) => {
 			running.delete(event.toolCallId);
+			pendingLaunch.delete(event.toolCallId);
 		});
 
 		// pi-subagents avisa con subagents:created al lanzar o reanudar en segundo plano.

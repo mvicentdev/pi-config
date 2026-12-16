@@ -31,7 +31,7 @@ Each file the main loop reads stays in its context for the rest of the conversat
 
 ## Launch
 
-The user follows every launch in the main conversation.
+The user follows every launch, in the main conversation or in its thread.
 
 - The `main-loop-guard` extension runs each `Agent` call in the foreground. It holds each `Agent` or `delegate_task` launch until this document is read.
 - Leave the model and thinking of each subagent to the configuration.

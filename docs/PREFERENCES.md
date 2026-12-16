@@ -48,6 +48,9 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - An article suits reading about code or a technical topic, and an explainer suits a product situation or a user story.
 - An article reads like print: one column on a plain background, with a visual only where the text needs it.
 - A dashboard or a report follows the article's plain surfaces. An interface mockup follows the product it shows.
+- A decision page shows only what is decided: one section per decision, three to five short rules and one animated scene.
+- Each open proposal takes its own page, with «Propuesta abierta» above its title and its pending question in a dashed box.
+- A proposal moves to the decision page once it is decided.
 - An explainer takes a character from its subject: two or three colours of its own and a large title.
 - A shape from the subject marks each section of an explainer, never a label or a number.
 - An explainer has depth. A tinted background, raised panels with a soft shadow and a strong accent mark what matters.
@@ -56,7 +59,7 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - The trendy alternative stays out too: cream paper, mono labels, terracotta or sage.
 - Spacing, rules and type sizes separate the content. A card holds one repeated item and never sits inside another.
 - The main content takes the largest area. Secondary details stay compact.
-- One text family sets each page, headings included. Literata sets text read top to bottom, such as an article, a guide or a report.
+- One text family sets each page, headings included. Decision and proposal pages add DM Sans for rules, labels and navigation. Literata sets text read top to bottom, such as an article, a guide or a report.
 - IBM Plex Sans sets dense technical content, such as dashboards or a report led by its tables. DM Sans sets explainers, short pages and interface mockups.
 - Geist Mono sets only code, commands and literal values. Fonts load from Google Fonts with a system fallback, the only outside request a page makes.
 - A code sample shows syntax highlighting as in a code editor, in both themes. Spans inside the page colour it, with no library.

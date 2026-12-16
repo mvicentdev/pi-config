@@ -50,8 +50,8 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - A dashboard or a report follows the article's plain surfaces. An interface mockup follows the product it shows.
 - A decision page gathers the settled product decisions of one subject. A proposal page holds one decision still open.
 - A decision page or a proposal page keeps the article's plain surfaces and Literata.
-- Each decision gets its own section and one animated scene.
-- Each decision states three to five short decision rules, and the page shows nothing still open.
+- Each decision, settled or open, gets its own section and one animated scene.
+- On a decision page, each decision states three to five short decision rules, and the page shows nothing still open.
 - A proposal page carries «Propuesta abierta» above its title and its pending question in a dashed box.
 - Once decided, a proposal moves into the decision page of its subject, created if missing. Its own page is then deleted.
 - An explainer takes a character from its subject: two or three colours of its own and a large title.

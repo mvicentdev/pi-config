@@ -40,22 +40,28 @@ The user opens each page in a browser of his own, outside any host application.
 
 ### Style
 
-The style stays fixed from page to page.
+A reader spots a page made by default at a glance, so each visual choice serves the subject.
 
-- Literata sets the text to read, and Geist Mono the interface and figures. The body uses three sizes at most.
-- Colours are pastel and flat, with crisp borders, rounded corners and a dotted background.
-- Surfaces are near-neutral greys with one accent. Each text colour reaches a 4.5 to 1 contrast in both themes.
-- The main content sits on a blurred halo of the background colour, never on a flat panel. Headings stay sharp above it.
-- Light and dark themes both work. Transitions last 140 to 240 ms, ease out and respect reduced motion.
+- The subject and the reader of each page set its style. No palette, font pair or layout carries over by default.
+- An animation, gradient, border, shadow or blur shows a state or a hierarchy. Otherwise it stays out.
+- Surfaces are flat neutrals with one solid accent. Violet defaults, diagonal gradients, glow and glass blur stay out.
+- The trendy alternative stays out too: cream paper, an editorial serif beside a mono font, terracotta or sage.
+- Spacing, rules and type sizes separate the content. A card holds one repeated item and never sits inside another.
+- The main content takes the largest area. Secondary details stay compact.
+- A monospace font sets only code, commands and literal values.
+- Icons come from one set with one stroke weight, and each one adds meaning. Emojis stay out of headings and controls.
+- Light and dark themes both work. Each text colour reaches a 4.5 to 1 contrast, and motion respects reduced motion.
 
 ### Content
 
 The content picks the components, so the layout changes from page to page.
 
-- A heading is a short, plain noun phrase, with no label, subtitle or badge around it.
+- A heading is a short, plain noun phrase, with no label, number, subtitle or badge around it.
 - The text teaches in a neutral register. A guide sets the context before its steps.
 - Each component earns its place through the content it shows. Generic UI patterns stay out.
-- Controls and icons replace instructions in words. A choice between options is a segmented control.
-- Several sections get a sticky bar that marks the one on screen. A table sorts and becomes cards on mobile.
-- Each element carries its finishing detail, such as syntax colours, a copy tick or a «2 de 5» counter.
+- The copy speaks of the reader's task, never of the tools, the stack or the instructions behind the page.
+- Words are literal. Promotional verbs, slogans and «no es solo X, es Y» formulas stay out.
+- A state is named as the reader sees it, never as the server or the database holds it.
+- A control's label says what it does, and no sentence beside it repeats the label.
+- A badge marks only an exceptional or changing state, such as an error. Only a running process pulses.
 - Figures read as in speech: rounded, with words for units and ratios, and a dash for a missing value.

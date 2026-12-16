@@ -44,7 +44,7 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 
 - The subject and the reader of each page set its style. No palette or layout carries over by default.
 - An animation, gradient, border, shadow or blur shows a state or a hierarchy. Otherwise it stays out.
-- Shading inside a drawing belongs to the drawing and falls outside that limit.
+- Shading inside a drawing, and the animation of a scene, belong to the drawing and fall outside that limit.
 - An article suits reading about code or a technical topic, and an explainer suits a product situation or a user story.
 - An article reads like print: one column on a plain background, with a visual only where the text needs it.
 - A dashboard or a report follows the article's plain surfaces. An interface mockup follows the colours and layout of the product it shows.

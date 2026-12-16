@@ -47,7 +47,7 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - Shading inside a drawing belongs to the drawing and falls outside that limit.
 - An article suits reading about code or a technical topic, and an explainer suits a product situation or a user story.
 - An article reads like print: one column on a plain background, with a visual only where the text needs it.
-- A dashboard or a report follows the article's plain surfaces. An interface mockup follows the product it shows.
+- A dashboard or a report follows the article's plain surfaces. An interface mockup follows the colours and layout of the product it shows.
 - A decision page gathers the settled product decisions of one subject. A proposal page holds one decision still open.
 - A decision page or a proposal page keeps the article's plain surfaces and Literata.
 - Each decision, settled or open, gets its own section and one animated scene.

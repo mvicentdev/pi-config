@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import feedbackReminder, { FEEDBACK, REMINDER } from "./index.ts";
 
+// La prueba no depende del hilo de T3 en el que corra quien la lanza.
+delete process.env.T3CODE_THREAD_ID;
+
 // Un pi de mentira que guarda lo que la extensión registra.
 function loadExtension() {
 	const handlers = new Map();
@@ -57,4 +60,28 @@ test("mantiene idéntico el prefijo de los mensajes anteriores entre turnos", ()
 	const first = [{ role: "user", content: "uno" }];
 	const second = [...first, { role: "assistant", content: "dos" }, { role: "user", content: "tres" }];
 	assert.deepEqual(turn(second).slice(0, 1), turn(first));
+});
+
+test("en un hilo hijo de T3 no añade nada, para que el informe pase tal cual", () => {
+	process.env.T3CODE_THREAD_ID = "thread:delegated-task:abc";
+	try {
+		const handlers = loadExtension();
+		const prompt = handlers.get("before_agent_start")?.({ systemPrompt: "Prompt base" });
+		assert.ok(prompt === undefined || prompt.systemPrompt === "Prompt base");
+		const messages = [{ role: "user", content: "hola" }];
+		const result = handlers.get("context")?.({ messages });
+		assert.ok(result === undefined || result.messages[0].content === "hola");
+	} finally {
+		delete process.env.T3CODE_THREAD_ID;
+	}
+});
+
+test("en el hilo padre de T3 sigue añadiendo el prompt y el recordatorio", () => {
+	process.env.T3CODE_THREAD_ID = "5b1d6c1e-0000-4000-8000-000000000000";
+	try {
+		const handlers = loadExtension();
+		assert.equal(handlers.get("before_agent_start")({ systemPrompt: "Base" }).systemPrompt, `Base\n\n${FEEDBACK}`);
+	} finally {
+		delete process.env.T3CODE_THREAD_ID;
+	}
 });

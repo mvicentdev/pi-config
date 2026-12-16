@@ -45,8 +45,10 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - The subject and the reader of each page set its style. No palette or layout carries over by default.
 - An animation, gradient, border, shadow or blur shows a state or a hierarchy. Otherwise it stays out.
 - Shading inside a drawing belongs to the drawing and falls outside that limit.
-- Each page takes a character from its subject: two or three colours of its own, a large title and one recurring motif that marks sections.
-- Surfaces have depth. A tinted background, raised panels with a soft shadow and a strong accent mark what matters.
+- An article suits reading about code or a technical topic, and an explainer suits a product situation or a user story.
+- An article reads like print: one column on a plain background, with a visual only where the text needs it.
+- An explainer takes a character from its subject: two or three colours of its own, a large title and a motif that marks sections.
+- An explainer has depth. A tinted background, raised panels with a soft shadow and a strong accent mark what matters.
 - A raised panel holds one main block, such as a diagram or a code sample, and never holds cards.
 - Violet defaults, diagonal gradients, glow and glass blur stay out.
 - The trendy alternative stays out too: cream paper, mono labels, terracotta or sage.
@@ -63,7 +65,7 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 A visual earns its place when the reader understands faster with it than with the text alone.
 
 - Plan each visual in one line before drawing it: what it shows, what changes and its final state.
-- A reader who looks only at the visuals still learns every idea. Each idea takes one visual at most.
+- A reader who looks only at the visuals of an explainer still learns every idea. Each idea takes one visual at most.
 - A line shows a trend, sorted bars compare categories, a diagram shows relations and arrows show direction.
 - Fewer than four values stay as figures in the text. More than fifteen categories go in a table.
 - A chart holds six series at most, labels few values directly and states its conclusion in one sentence.

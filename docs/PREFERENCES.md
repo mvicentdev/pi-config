@@ -42,13 +42,15 @@ The user opens each page in a browser of his own, outside any host application.
 
 A reader spots a page made by default at a glance, so each visual choice serves the subject.
 
-- The subject and the reader of each page set its style. No palette, font pair or layout carries over by default.
+- The subject and the reader of each page set its style. No palette or layout carries over by default.
 - An animation, gradient, border, shadow or blur shows a state or a hierarchy. Otherwise it stays out.
 - Surfaces are flat neutrals with one solid accent. Violet defaults, diagonal gradients, glow and glass blur stay out.
-- The trendy alternative stays out too: cream paper, an editorial serif beside a mono font, terracotta or sage.
+- The trendy alternative stays out too: cream paper, mono labels, terracotta or sage.
 - Spacing, rules and type sizes separate the content. A card holds one repeated item and never sits inside another.
 - The main content takes the largest area. Secondary details stay compact.
-- A monospace font sets only code, commands and literal values.
+- One text family sets each page, headings included. Literata sets text read top to bottom, such as a guide or a report.
+- IBM Plex Sans sets dense technical content, such as tables, data and dashboards. DM Sans sets short pages and interface mockups.
+- Geist Mono sets only code, commands and literal values. Fonts load from Google Fonts with a system fallback.
 - Icons come from one set with one stroke weight, and each one adds meaning. Emojis stay out of headings and controls.
 - Light and dark themes both work. Each text colour reaches a 4.5 to 1 contrast, and motion respects reduced motion.
 

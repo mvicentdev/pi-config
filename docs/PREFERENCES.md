@@ -44,7 +44,9 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 
 - The subject and the reader of each page set its style. No palette or layout carries over by default.
 - An animation, gradient, border, shadow or blur shows a state or a hierarchy. Otherwise it stays out.
-- Surfaces are flat neutrals with one solid accent. Violet defaults, diagonal gradients, glow and glass blur stay out.
+- Each page takes a character from its subject: two or three colours of its own, a large title and one recurring motif.
+- Surfaces have depth. A tinted background, raised panels with a soft shadow and a strong accent mark what matters.
+- Violet defaults, diagonal gradients, glow and glass blur stay out.
 - The trendy alternative stays out too: cream paper, mono labels, terracotta or sage.
 - Spacing, rules and type sizes separate the content. A card holds one repeated item and never sits inside another.
 - The main content takes the largest area. Secondary details stay compact.
@@ -53,6 +55,26 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - Geist Mono sets only code, commands and literal values. Fonts load from Google Fonts with a system fallback.
 - Icons come from one set with one stroke weight, and each one adds meaning. Emojis stay out of headings and controls.
 - Light and dark themes both work. Each text colour reaches a 4.5 to 1 contrast, and motion respects reduced motion.
+
+### Visuals
+
+A visual earns its place when the reader understands faster with it than with the text alone.
+
+- Plan each visual in one line before drawing it: what it shows, what changes and its final state.
+- A reader who looks only at the visuals still learns every idea. Each idea takes one visual at most.
+- A line shows a trend, sorted bars compare categories, a diagram shows relations and arrows show direction.
+- Fewer than four values stay as figures in the text. More than fifteen categories go in a table.
+- A chart holds six series at most, labels few values directly and states its conclusion in one sentence.
+- Labels, strokes or shapes tell series and states apart, never colour alone.
+- An estimate shows as a dashed line with its range, apart from the measured data.
+- A product situation or a user story gets a realistic, detailed drawing of its scene, people and screens.
+- Drawings share one vocabulary across the page: one line weight, one light direction and shading that gives volume.
+- A visual shows only the names, figures and states the facts hold. A missing fact becomes a generic shape.
+- Each figure keeps its qualifier: who measured it, on what and under which conditions.
+- Diagrams are inline SVG, so they never read as code. Each has a title, a description and its full data per mark.
+- An animation acts its idea out and holds its final state long enough to read. Reduced motion shows that state still.
+- Check each animation at its start, middle and end, because a headless screenshot shows only its first instant.
+- A control with only an icon carries a name. Keyboard focus stays visible.
 
 ### Content
 

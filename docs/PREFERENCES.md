@@ -44,14 +44,16 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 
 - The subject and the reader of each page set its style. No palette or layout carries over by default.
 - An animation, gradient, border, shadow or blur shows a state or a hierarchy. Otherwise it stays out.
-- Each page takes a character from its subject: two or three colours of its own, a large title and one recurring motif.
+- Shading inside a drawing belongs to the drawing and falls outside that limit.
+- Each page takes a character from its subject: two or three colours of its own, a large title and one recurring motif that marks sections.
 - Surfaces have depth. A tinted background, raised panels with a soft shadow and a strong accent mark what matters.
+- A raised panel holds one main block, such as a diagram or a code sample, and never holds cards.
 - Violet defaults, diagonal gradients, glow and glass blur stay out.
 - The trendy alternative stays out too: cream paper, mono labels, terracotta or sage.
 - Spacing, rules and type sizes separate the content. A card holds one repeated item and never sits inside another.
 - The main content takes the largest area. Secondary details stay compact.
 - One text family sets each page, headings included. Literata sets text read top to bottom, such as a guide or a report.
-- IBM Plex Sans sets dense technical content, such as tables, data and dashboards. DM Sans sets short pages and interface mockups.
+- IBM Plex Sans sets dense technical content, such as dashboards or a report led by its tables. DM Sans sets short pages and interface mockups.
 - Geist Mono sets only code, commands and literal values. Fonts load from Google Fonts with a system fallback.
 - Icons come from one set with one stroke weight, and each one adds meaning. Emojis stay out of headings and controls.
 - Light and dark themes both work. Each text colour reaches a 4.5 to 1 contrast, and motion respects reduced motion.

@@ -12,6 +12,9 @@ import { FEEDBACK } from "../feedback-reminder/index.ts";
 import { EDIT_REASON, READ_REASON, STOP_LINE, WEB_REASON } from "./guard.ts";
 import mainLoopGuard, { type GuardPaths } from "./index.ts";
 
+// La prueba no depende del hilo de T3 en el que corra quien la lanza.
+delete process.env.T3CODE_THREAD_ID;
+
 const DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(DIRECTORY, "..", "..");
 
@@ -44,6 +47,15 @@ function toolCall() {
 test("el bucle principal no edita código de un repositorio", () => {
 	const result = toolCall()({ toolName: "edit", input: { path: "src/App.ts" } }, { cwd: join(root, "repo") });
 	assert.deepEqual(result, { block: true, reason: EDIT_REASON });
+});
+
+test("en un hilo hijo de T3 Code el guard no hace nada: es el subagente", () => {
+	process.env.T3CODE_THREAD_ID = "thread:delegated-task:abc";
+	try {
+		assert.equal(handlersOf().size, 0);
+	} finally {
+		delete process.env.T3CODE_THREAD_ID;
+	}
 });
 
 test("el bucle principal edita markdown y ficheros fuera de un repositorio", () => {

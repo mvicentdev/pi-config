@@ -45,7 +45,7 @@ register lists each worktree and branch.
 
 A test written after the code proves only what the code already does.
 
-- The worker's prompt lists each acceptance criterion and names the notes file.
+- The worker's prompt lists each acceptance criterion and names the notes file. While building, the worker runs only the tests of the area it touches.
 - Each behaviour leaves a test of its real use. A fix's test or run takes the user's failing path.
 - Each process starts tethered to its worktree.
 - With a specification, the worker writes one test per criterion and sees it fail before the code.
@@ -59,7 +59,7 @@ Done when each report gives the failing run of each criterion test and what the 
 An author tends to confirm its own work, so the main loop runs the checks.
 
 - Read the diff against the request first, and add to the register what the worker started.
-- Run the project's tests, static analysis and style check in the worktree, and commit what passes.
+- Run the project's full tests, static analysis and style check once in the worktree, and commit what passes.
 - With several workers, merge their branches into one integration branch and run the checks there.
 - Keep the exit code and the output of each command as the evidence.
 

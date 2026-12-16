@@ -7,7 +7,7 @@
 // Tampoco bastaba escribir que se publica solo con el visto bueno del usuario.
 // Tras el último cambio debe llegar un mensaje del usuario, y la fusión en la rama por defecto también publica.
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { parseWake, relayRole } from "../shared/t3.ts";
+import { isT3Child, parseWake, threadRole } from "../shared/t3.ts";
 import {
 	agentFromToolResult,
 	agentTypes,
@@ -31,6 +31,8 @@ const subagentsRegistry = () => (globalThis as Record<symbol, unknown>)[SUBAGENT
 
 export function createReviewGuard(now: () => number = Date.now, registry: () => unknown = subagentsRegistry, git: GitLookup = runGit) {
 	return function reviewGuard(pi: ExtensionAPI) {
+		// Un hilo hijo de T3 Code es el subagente: no es el bucle principal.
+		if (isT3Child()) return;
 		let state = new ReviewState();
 		// Una llamada que cambia ficheros y aún corre, en paralelo con el push.
 		const running = new Set<string>();
@@ -74,10 +76,13 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 		// input dice el origen: "extension" viene de sendUserMessage. Orca pega en la terminal, y lo delata su cabecera.
 		pi.on("input", (event) => {
 			if (event.source !== "extension" && !injected(event.text)) state.speak(now());
-			// Solo un hilo lanzado como verifier cuenta. Un Verdict: pass bajo otro título no desbloquea.
+			// Solo un hilo lanzado como verifier y acabado con [completed] cuenta. Un Verdict: pass bajo otro título o estado no desbloquea.
+			// Un hilo worker deja cambios que el padre no ve, también si lo paran o falla: cualquier despertar suyo es un cambio nuevo.
 			const wake = parseWake(event.text);
-			const startedAt = wake && relayRole(wake.title) === "verifier" ? launches.get(wake.title)?.shift() : undefined;
-			if (wake && startedAt !== undefined) applyAgent(state, { type: "verifier", status: wake.status, report: wake.summary, startedAt, completedAt: now() });
+			const role = wake && threadRole(wake.title);
+			if (role === "worker") state.change(now());
+			const startedAt = wake && role === "verifier" ? launches.get(wake.title)?.shift() : undefined;
+			if (wake?.status === "completed" && startedAt !== undefined) applyAgent(state, { type: "verifier", status: wake.status, report: wake.summary, startedAt, completedAt: now() });
 			return undefined;
 		});
 
@@ -87,7 +92,7 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 			const resumed = typeof input.resume === "string" && input.resume ? (types.get(input.resume) ?? "worker") : undefined;
 			const worker = event.toolName === "Agent" && isWorker(resumed ?? input.subagent_type);
 			if (changesFiles(event.toolName, input) || worker) running.add(event.toolCallId);
-			if (isDelegate(event.toolName) && relayRole(String(input.title ?? "")) === "verifier") pendingLaunch.set(event.toolCallId, { title: String(input.title), at: now() });
+			if (isDelegate(event.toolName) && threadRole(String(input.title ?? "")) === "verifier") pendingLaunch.set(event.toolCallId, { title: String(input.title), at: now() });
 			if (event.toolName !== "bash") return undefined;
 			const command = String(input.command ?? "");
 			if (!publishes(command) && !mergesIntoDefault(command, ctx.cwd, git)) return undefined;

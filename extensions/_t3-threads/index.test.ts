@@ -1,45 +1,61 @@
 // node --test extensions/_t3-threads/run-test.mjs
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { after, test } from "node:test";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { extensionCanonicalNames } from "../../vendor/pi-subagents/src/agent-runner.ts";
 import feedbackReminder, { FEEDBACK } from "../feedback-reminder/index.ts";
-import { prepareLaunch, STOP_LINE } from "../main-loop-guard/guard.ts";
-import { ADAPTER, AGENT_REASON, createT3Threads, DELEGATE_REASON, RELAY_TARGET } from "./index.ts";
+import { THREAD_ROLES } from "../shared/t3.ts";
+import { effective } from "../subagent-models/table.ts";
+import { ADAPTER, AGENT_REASON, createT3Threads, DELEGATE_REASON } from "./index.ts";
 
 // La prueba no depende del hilo de T3 en el que corra quien la lanza.
 delete process.env.T3CODE_THREAD_ID;
 
 const DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(DIRECTORY, "..", "..");
-const agentDir = realpathSync(mkdtempSync(join(tmpdir(), "t3-threads-")));
-mkdirSync(join(agentDir, "docs"));
-writeFileSync(join(agentDir, "docs", "ORCHESTRATION.md"), "# Orchestration\n");
-writeFileSync(join(agentDir, "secret.md"), "x\n");
-after(() => rmSync(agentDir, { recursive: true, force: true }));
-
 const PARENT = { T3CODE_THREAD_ID: "5b1d6c1e-0000-4000-8000-000000000000" };
 const CHILD = { T3CODE_THREAD_ID: "thread:delegated-task:command%3Amcp%3Aabc" };
 
-const user = (content: string) => ({ type: "message", message: { role: "user", content } });
 const agentResult = (agentId: string, subagentType: string) => ({
 	type: "message",
 	message: { role: "toolResult", toolName: "Agent", content: [], details: { agentId, subagentType } },
 });
 
+// La tabla real: subagent-models.json de este paquete, sin el fichero del usuario.
+const BASE = JSON.parse(readFileSync(join(ROOT, "subagent-models.json"), "utf8"));
+const table = (provider: string, agent: string) => effective(BASE, {}, provider, agent);
+// Los ids que T3 lista para su proveedor pi.
+const CATALOG = ["anthropic/claude-haiku-5-5", "anthropic/claude-sonnet-5-5", "anthropic/claude-opus-5-5"];
+const SESSION_MODEL = { provider: "anthropic", id: "claude-opus-5-5" };
+
+const builtin = (name: string) => ({ name, sourceInfo: { path: `builtin:${name}`, source: "builtin" } });
+const from = (path: string) => (name: string) => ({ name, sourceInfo: { path, source: "extension" } });
+const TOOLS = [
+	...["read", "bash", "edit", "write", "grep", "find", "ls"].map(builtin),
+	...["ffgrep", "fff_search"].map(from("/x/pi-fff.ts")),
+	...["web_search"].map(from("/x/web-access/index.ts")),
+	...["Agent", "get_subagent_result"].map(from("/x/pi-subagents/index.ts")),
+];
+
 function load(env: Record<string, string | undefined>, ...entries: unknown[]) {
 	const handlers = new Map<string, (event: any, ctx?: any) => any>();
-	createT3Threads(env, agentDir)({ on: (name: string, handler: never) => handlers.set(name, handler) } as never);
-	const ctx = { cwd: agentDir, sessionManager: { getBranch: () => entries } };
+	const active: string[][] = [];
+	createT3Threads(env, table)({
+		on: (name: string, handler: never) => handlers.set(name, handler),
+		getAllTools: () => TOOLS,
+		setActiveTools: (names: string[]) => active.push(names),
+		appendEntry: (customType: string, data: unknown) => entries.push({ type: "custom", customType, data }),
+		exec: async (_command: string, args: string[]) => ({ code: 0, stdout: args[0] === "branch" ? "main\n" : "true\n" }),
+	} as never);
+	const ctx = { cwd: ROOT, model: SESSION_MODEL, sessionManager: { getBranch: () => entries, getEntries: () => entries } };
 	const call = (toolName: string, input: Record<string, unknown>) => handlers.get("tool_call")?.({ toolName, input }, ctx);
-	return { handlers, call };
+	const start = (prompt: string, skills: unknown[] = []) =>
+		handlers.get("before_agent_start")?.({ prompt, systemPrompt: "Base", systemPromptOptions: { skills } }, ctx);
+	return { handlers, call, start, active, entries };
 }
-
-const brief = (role: string, task: string) =>
-	`pi-role: ${role}\nRead ${join(agentDir, "docs", "ORCHESTRATION.md")}, then call Agent once with subagent_type ${role}, run_in_background false and the brief below as prompt, unchanged. Reply with its result verbatim and nothing else. On a follow-up message, resume that agent with the message and reply with its result verbatim.\n\n${task}`;
 
 test("padre: añade ADAPTER.md al prompt sin perder el texto de las demás extensiones", () => {
 	// Como el runner de pi: cada handler lee el prompt que dejó el anterior.
@@ -53,112 +69,179 @@ test("padre: añade ADAPTER.md al prompt sin perder el texto de las demás exten
 	assert.ok(prompt.startsWith("Prompt base\n\n"));
 	assert.ok(prompt.includes(ADAPTER));
 	assert.ok(prompt.includes(FEEDBACK));
-	assert.match(ADAPTER, /`verifier`.*`delegate_task`/);
-	assert.match(ADAPTER, /`worker` stays a native `Agent`/);
+	assert.match(ADAPTER, /Launch every role with `delegate_task`.*`worker`/s);
+	assert.match(ADAPTER, /git worktree list/);
+	assert.match(ADAPTER, /t3_thread_send/);
 });
 
-test("padre: bloquea el Agent nativo de explorer, researcher y verifier, también al reanudarlo", () => {
+test("padre: bloquea el Agent nativo de cualquier rol, también al reanudarlo", () => {
 	const { call } = load(PARENT, agentResult("e1", "explorer"), agentResult("w1", "worker"));
-	for (const role of ["explorer", "researcher", "verifier", "Verifier"])
+	for (const role of ["explorer", "researcher", "verifier", "Verifier", "worker"])
 		assert.deepEqual(call("Agent", { subagent_type: role, prompt: "x" }), { block: true, reason: AGENT_REASON });
 	assert.deepEqual(call("Agent", { subagent_type: "worker", resume: "e1", prompt: "x" }), { block: true, reason: AGENT_REASON });
-	assert.equal(call("Agent", { subagent_type: "worker", prompt: "x" }), undefined);
-	assert.equal(call("Agent", { subagent_type: "worker", resume: "w1", prompt: "x" }), undefined);
+	assert.deepEqual(call("Agent", { subagent_type: "x", resume: "w1", prompt: "x" }), { block: true, reason: AGENT_REASON });
+	assert.equal(call("Agent", { subagent_type: "general-purpose", prompt: "x" }), undefined);
 	assert.match(AGENT_REASON, /delegate_task/);
 	assert.match(AGENT_REASON, /<role>: <task>/);
 });
 
-test("padre: bloquea un delegate_task sin rol de relevo en el título", () => {
+test("padre: un delegate_task sin rol válido en el título se bloquea y el aviso lista los prefijos", () => {
 	const { call } = load(PARENT);
-	for (const title of [undefined, "Explorar el repo", "worker: arreglar", "explorer:sin espacio"])
+	for (const title of [undefined, "", "Explorar el repo", "reviewer: arreglar", "explorers: x"])
 		for (const tool of ["mcp__t3-code__delegate_task", "mcp__t3_code__delegate_task"])
 			assert.deepEqual(call(tool, { title, task: "x" }), { block: true, reason: DELEGATE_REASON });
+	for (const role of THREAD_ROLES) assert.ok(DELEGATE_REASON.includes(`\`${role}:\``), role);
 });
 
-test("padre: reescribe un delegate_task válido como relevo", () => {
+test("padre: acepta el rol con cualquier caja y espacios alrededor de los dos puntos", () => {
 	const { call } = load(PARENT);
-	for (const [role, t3role] of [["explorer", "research"], ["researcher", "research"], ["verifier", "review"]]) {
+	for (const title of ["Explorer:x", "worker :  y", "  VERIFIER : z", "Researcher: w"])
+		assert.equal(call("mcp__t3-code__delegate_task", { title, task: "x" }), undefined, title);
+});
+
+test("padre: fija el modelo y el razonamiento del rol, la marca de rol y el encargo", () => {
+	const { call } = load(PARENT);
+	const t3role = { explorer: "research", researcher: "research", verifier: "review", worker: "general" };
+	for (const role of THREAD_ROLES) {
 		const input: Record<string, unknown> = {
 			title: `${role}: mirar algo`,
 			task: "El encargo.",
-			target: { providerInstanceId: "claudeAgent", model: "x" },
 			isolation: "worktree",
 			mode: "wait",
 			role: "general",
 			runtimeMode: "full-access",
 			interactionMode: "plan",
 		};
+		if (role !== "worker") input.isolation = "shared";
 		assert.equal(call("mcp__t3-code__delegate_task", input), undefined);
+		const entry = table("anthropic", role);
+		const model = entry.model === "inherit" ? `anthropic/${SESSION_MODEL.id}` : entry.model;
+		assert.ok(CATALOG.includes(model), `${role}: ${model} está en el catálogo de T3`);
 		assert.deepEqual(input, {
 			title: `${role}: mirar algo`,
-			task: brief(role, "El encargo."),
-			target: { providerInstanceId: "pi", model: "anthropic/claude-haiku-5-5", options: { thinking: "low" } },
-			isolation: "shared",
+			task: `[pi-role: ${role}]\n\nEl encargo.`,
+			target: { providerInstanceId: "pi", model, options: { thinking: entry.thinking } },
+			isolation: role === "worker" ? "worktree" : "shared",
 			mode: "async",
-			role: t3role,
+			role: t3role[role],
 			runtimeMode: "inherit",
 		});
 	}
-	assert.deepEqual(RELAY_TARGET, { providerInstanceId: "pi", model: "anthropic/claude-haiku-5-5", options: { thinking: "low" } });
 });
 
-test("padre: el relevo acaba en una sola STOP_LINE, corra antes o después de main-loop-guard", () => {
-	const after = { title: "explorer: x", task: "El encargo." };
-	load(PARENT).call("mcp__t3-code__delegate_task", after);
-	prepareLaunch("mcp__t3-code__delegate_task", after);
-	const before = { title: "explorer: x", task: "El encargo." };
-	prepareLaunch("mcp__t3-code__delegate_task", before);
-	load(PARENT).call("mcp__t3-code__delegate_task", before);
-	for (const { task } of [after, before]) {
-		assert.ok(task.endsWith(`El encargo.\n\n${STOP_LINE}`));
-		assert.equal(task.split(STOP_LINE).length, 2);
-	}
+test("padre: un worker usa el aislamiento del llamador y los demás roles comparten", () => {
+	const { call } = load(PARENT);
+	const worker = { title: "worker: x", task: "t", isolation: "shared" };
+	call("mcp__t3-code__delegate_task", worker);
+	assert.equal(worker.isolation, "shared");
+	const none = { title: "worker: x", task: "t" } as Record<string, unknown>;
+	call("mcp__t3-code__delegate_task", none);
+	assert.equal(none.isolation, "worktree");
+	const explorer = { title: "explorer: x", task: "t", isolation: "worktree" };
+	call("mcp__t3-code__delegate_task", explorer);
+	assert.equal(explorer.isolation, "shared");
 });
 
-const FIRST = user("Act as the research sub-agent for this task.\n\n" + brief("explorer", "Busca X."));
-
-test("hijo: deja el Agent del rol de su marca, reanudarlo, get_subagent_result y leer docs/", () => {
-	const { call } = load(CHILD, FIRST, agentResult("a1", "explorer"));
-	assert.equal(call("Agent", { subagent_type: "explorer", prompt: "Busca X.", run_in_background: false }), undefined);
-	assert.equal(call("Agent", { subagent_type: "explorer", resume: "a1", prompt: "Y" }), undefined);
-	assert.equal(call("get_subagent_result", { agent_id: "a1" }), undefined);
-	assert.equal(call("read", { path: join(agentDir, "docs", "ORCHESTRATION.md") }), undefined);
+test("padre: el target del llamador se queda y la tabla solo rellena lo que falta", () => {
+	const { call } = load(PARENT);
+	const entry = table("anthropic", "verifier");
+	const own = { title: "verifier: x", task: "t", target: { providerInstanceId: "pi", model: "anthropic/claude-haiku-5-5" } } as Record<string, any>;
+	call("mcp__t3-code__delegate_task", own);
+	assert.deepEqual(own.target, { providerInstanceId: "pi", model: "anthropic/claude-haiku-5-5", options: { thinking: entry.thinking } });
+	const full = { title: "verifier: x", task: "t", target: { providerInstanceId: "claudeAgent", model: "m", options: { effort: "low" } } } as Record<string, any>;
+	call("mcp__t3-code__delegate_task", full);
+	assert.deepEqual(full.target, { providerInstanceId: "claudeAgent", model: "m", options: { effort: "low" } });
+	const bare = { title: "verifier: x", task: "t", target: { options: { thinking: "low" } } } as Record<string, any>;
+	call("mcp__t3-code__delegate_task", bare);
+	assert.equal(bare.target.providerInstanceId, "pi");
+	assert.deepEqual(bare.target.options, { thinking: "low" });
+	// Sin thinking en sus options, el llamador recibe el de la tabla, salvo que el proveedor no sea pi.
+	const other = { title: "verifier: x", task: "t", target: { model: "m", options: { effort: "low" } } } as Record<string, any>;
+	call("mcp__t3-code__delegate_task", other);
+	assert.deepEqual(other.target.options, { effort: "low", thinking: table("anthropic", "verifier").thinking });
 });
 
-test("hijo: bloquea otros roles, edit, write, bash, las herramientas de T3 y leer fuera de docs/", () => {
-	const { call } = load(CHILD, FIRST, agentResult("w1", "worker"));
-	const blocked = [
-		["Agent", { subagent_type: "worker", prompt: "x" }],
-		["Agent", { subagent_type: "verifier", prompt: "x" }],
-		["Agent", { subagent_type: "explorer", resume: "w1", prompt: "x" }],
-		["Agent", { subagent_type: "explorer", resume: "desconocido", prompt: "x" }],
-		["edit", { path: "a.ts" }],
-		["write", { path: "a.ts", content: "" }],
-		["bash", { command: "ls" }],
-		["grep", { pattern: "x" }],
-		["mcp__t3-code__delegate_task", { title: "explorer: x", task: "x" }],
-		["mcp__t3_code__t3_thread_send", {}],
-		["mcp__t3-code__task_status", {}],
-		["read", { path: join(agentDir, "secret.md") }],
-		["read", { path: join(agentDir, "docs", "..", "secret.md") }],
-	] as const;
-	for (const [tool, input] of blocked) assert.equal(call(tool, { ...input })?.block, true, `${tool} ${JSON.stringify(input)}`);
+test("padre: un target de otro proveedor sin modelo queda intacto, sin un id del catálogo de pi", () => {
+	const { call } = load(PARENT);
+	const input = { title: "verifier: x", task: "t", target: { providerInstanceId: "claudeAgent", options: { effort: "low" } } } as Record<string, any>;
+	call("mcp__t3-code__delegate_task", input);
+	assert.deepEqual(input.target, { providerInstanceId: "claudeAgent", options: { effort: "low" } });
 });
 
-test("hijo: conserva el rol en un segundo turno", () => {
-	const { call } = load(CHILD, FIRST, user("pi-role: worker\nAhora otra cosa."), agentResult("a1", "explorer"));
-	assert.equal(call("Agent", { subagent_type: "explorer", resume: "a1", prompt: "Ahora otra cosa." }), undefined);
-	assert.equal(call("Agent", { subagent_type: "worker", prompt: "x" })?.block, true);
+test("hijo sin marca de rol: la extensión no cambia nada", async () => {
+	const { handlers, call, start, active } = load(CHILD);
+	assert.equal(await start("Hola"), undefined);
+	assert.deepEqual(active, []);
+	assert.equal(call("edit", { path: "x" }), undefined);
+	assert.equal(call("Agent", { subagent_type: "explorer", prompt: "x" }), undefined);
+	assert.equal(await handlers.get("before_agent_start")?.({ prompt: "[pi-role: root]", systemPrompt: "B" }), undefined);
 });
 
-test("hijo sin marca: no corre ninguna herramienta", () => {
-	const { call } = load(CHILD, user("Act as the general sub-agent for this task.\n\nHaz algo."));
-	assert.equal(call("Agent", { subagent_type: "explorer", prompt: "x" })?.block, true);
+test("hijo explorer: solo las herramientas de agents/explorer.md y su prompt, sin el del bucle principal", async () => {
+	const { call, start, active } = load(CHILD);
+	const result = await start(`[T3 Code: the agent in T3 thread "x" sent this message, not the user.]\n\n[pi-role: explorer]\n\nMira.`);
+	assert.deepEqual(active, [["read", "bash", "grep", "find", "ls", "fff_search"]]);
+	// prompt_mode replace: ni rastro del prompt base del padre.
+	assert.match(result.systemPrompt, /^<active_agent name="explorer"\/>/);
+	assert.doesNotMatch(result.systemPrompt, /Base/);
+	assert.match(result.systemPrompt, /Working directory: /);
+	assert.match(result.systemPrompt, /You read code in your own context/);
+	assert.doesNotMatch(result.systemPrompt, /^name: explorer/m);
+	assert.doesNotMatch(result.systemPrompt, /Preloaded Skill/);
+	for (const tool of ["edit", "write", "ffgrep", "web_search", "Agent"])
+		assert.equal(call(tool, {})?.block, true, tool);
+	assert.equal(call("read", {}), undefined);
+	// Un mensaje posterior del padre no lleva marca: el rol sigue.
+	assert.match((await start("Otra cosa")).systemPrompt, /You read code in your own context/);
+	assert.equal(call("edit", {})?.block, true);
 });
 
-test("sin T3CODE_THREAD_ID la extensión no hace nada", () => {
+test("hijo: solo la marca del primer prompt fija el rol", async () => {
+	const verifier = load(CHILD);
+	await verifier.start("[pi-role: verifier]\n\nRevisa.");
+	await verifier.start("[pi-role: worker]\n\nEdita.");
+	assert.equal(verifier.call("edit", {})?.block, true);
+	assert.match((await verifier.start("Otra")).systemPrompt, /<active_agent name="verifier"\/>/);
+	const plain = load(CHILD);
+	await plain.start("Hola");
+	assert.equal(await plain.start("[pi-role: worker]\n\nEdita."), undefined);
+	assert.equal(plain.call("edit", {}), undefined);
+});
+
+test("hijo: el rol sobrevive a un reinicio de la sesión", async () => {
+	const first = load(CHILD);
+	await first.start("[pi-role: explorer]\n\nMira.");
+	const restarted = load(CHILD, ...first.entries);
+	assert.match((await restarted.start("Sigue.")).systemPrompt, /<active_agent name="explorer"\/>/);
+	assert.deepEqual(restarted.active, [["read", "bash", "grep", "find", "ls", "fff_search"]]);
+	assert.equal(restarted.call("edit", {})?.block, true);
+	// Sin marca en el primer prompt, el reinicio tampoco da rol a una marca posterior.
+	const plain = load(CHILD);
+	await plain.start("Hola");
+	assert.equal(await load(CHILD, ...plain.entries).start("[pi-role: worker]\n\nEdita."), undefined);
+});
+
+test("hijo worker: conserva las herramientas de edición de agents/worker.md", async () => {
+	const { call, start, active } = load(CHILD);
+	await start("[pi-role: worker]\n\nArregla.");
+	assert.deepEqual(active, [["read", "bash", "edit", "write", "grep", "find", "ls", "fff_search"]]);
+	assert.equal(call("edit", {}), undefined);
+	assert.equal(call("ffgrep", {})?.block, true);
+});
+
+test("hijo researcher: precarga las skills de su definición", async () => {
+	const { start } = load(CHILD);
+	const dir = mkdtempSync(join(tmpdir(), "skill-"));
+	const filePath = join(dir, "SKILL.md");
+	writeFileSync(filePath, "Pasos de find-docs.");
+	const result = await start("[pi-role: researcher]\n\nBusca.", [{ name: "find-docs", filePath }]);
+	assert.match(result.systemPrompt, /# Preloaded Skill: find-docs\nPasos de find-docs\./);
+	assert.match(result.systemPrompt, /You read documentation in your own context/);
+});
+
+test("sin T3CODE_THREAD_ID la extensión no hace nada", async () => {
 	const { handlers, call } = load({});
-	assert.equal(handlers.get("before_agent_start")?.({ systemPrompt: "Base" }), undefined);
+	assert.equal(await handlers.get("before_agent_start")?.({ systemPrompt: "Base" }), undefined);
 	assert.equal(call("Agent", { subagent_type: "explorer", prompt: "x" }), undefined);
 	const input = { title: "Sin rol", task: "x" };
 	assert.equal(call("mcp__t3-code__delegate_task", input), undefined);
@@ -166,7 +249,7 @@ test("sin T3CODE_THREAD_ID la extensión no hace nada", () => {
 	assert.equal(call("bash", { command: "ls" }), undefined);
 });
 
-// El Agent interno de un hijo hereda T3CODE_THREAD_ID: si cargara la extensión, se vería hijo y no podría trabajar.
+// Un subagente nativo hereda T3CODE_THREAD_ID de su hilo: si cargara la extensión, se vería padre o hijo de T3 sin serlo.
 test("ningún subagente carga la extensión", () => {
 	const names = extensionCanonicalNames(join(DIRECTORY, "index.ts"));
 	const agents = readdirSync(join(ROOT, "agents")).filter((file) => file.endsWith(".md"));

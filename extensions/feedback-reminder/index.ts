@@ -14,7 +14,7 @@ export const REMINDER =
 	"<system-reminder>Reply in Castilian Spanish and apply the Feedback rules of your instructions: the answer first, each fact once, one fact per sentence, plain words, and at most 40 words of prose for an answer or a question, 60 for finished work or a request for go and 120 for any other report.</system-reminder>";
 
 export default function feedbackReminder(pi: ExtensionAPI) {
-	// Un hilo hijo de T3 Code es un relevo: su respuesta es el informe del Agent interno, tal cual. Estas reglas lo reescribirían.
+	// Un hilo hijo de T3 Code es el propio subagente: su respuesta es su informe al bucle principal. Estas reglas lo reescribirían.
 	if (isT3Child()) return;
 	pi.on("before_agent_start", (event) => ({ systemPrompt: `${event.systemPrompt}\n\n${FEEDBACK}` }));
 

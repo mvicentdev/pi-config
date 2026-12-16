@@ -1,48 +1,70 @@
-// Dentro de T3 Code, explorer, researcher y verifier corren cada uno detrás de un hilo hijo de T3, y el padre muestra solo el bucle principal.
-// Cada hijo es un relevo: una sesión de pi que lanza un único Agent de su rol en primer plano y devuelve su resultado tal cual.
-// pi-subagents aplica al Agent interno las herramientas y extensiones del rol, y subagent-models su modelo.
-// El worker sigue como Agent nativo con cwd. Sin T3CODE_THREAD_ID la extensión no hace nada.
-// Cada agente de agents/ la excluye con exclude_extensions: el Agent interno hereda T3CODE_THREAD_ID y se vería hijo.
+// Dentro de T3 Code, cada rol (explorer, researcher, verifier y worker) corre en su propio hilo hijo, con el modelo y el razonamiento de su rol.
+// El padre fija ese modelo en el delegate_task, según la tabla de subagent-models, y abre el encargo con la marca de rol.
+// El hilo hijo es una sesión de pi sin agents/<rol>.md: con la marca aplica ahí sus herramientas, su definición y sus skills.
+// Sin T3CODE_THREAD_ID la extensión no hace nada.
+// Cada agente de agents/ la excluye con exclude_extensions: un Agent nativo hereda T3CODE_THREAD_ID del padre y se vería hijo.
 import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
-import { realLocation } from "../main-loop-guard/guard.ts";
+import type { ExtensionAPI, ToolInfo } from "@earendil-works/pi-coding-agent";
+import { extensionCanonicalNames, parseExtSelectors, SUBAGENT_TOOL_NAMES } from "../../vendor/pi-subagents/src/agent-runner.ts";
+import { BUILTIN_TOOL_NAMES } from "../../vendor/pi-subagents/src/agent-types.ts";
+import { parseAgentFrontmatter } from "../../vendor/pi-subagents/src/custom-agents.ts";
+import { detectEnv } from "../../vendor/pi-subagents/src/env.ts";
+import { buildAgentPrompt } from "../../vendor/pi-subagents/src/prompts.ts";
+import { preloadSkills } from "../../vendor/pi-subagents/src/skill-loader.ts";
+import type { AgentConfig } from "../../vendor/pi-subagents/src/types.ts";
 import { agentTypes } from "../review-guard/review.ts";
-import { isT3Child, isT3Parent, RELAY_ROLES, type RelayRole, relayRole } from "../shared/t3.ts";
+import { isT3Child, isT3Parent, markedRole, ROLE_ENTRY, roleEntry, roleMarker, THREAD_ROLES, type ThreadRole, threadRole } from "../shared/t3.ts";
+import { configured } from "../subagent-models/index.ts";
+import { INHERIT } from "../subagent-models/table.ts";
 
-export const ADAPTER = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "ADAPTER.md"), "utf8").trim();
+const DIRECTORY = dirname(fileURLToPath(import.meta.url));
+const AGENTS = join(DIRECTORY, "..", "..", "agents");
+
+export const ADAPTER = readFileSync(join(DIRECTORY, "ADAPTER.md"), "utf8").trim();
 
 export const AGENT_REASON =
-	"Blocked before launching: inside T3 Code an `explorer`, `researcher` or `verifier` runs in its own thread. Launch it with `delegate_task`, the title `<role>: <task>` and its brief as task. A `worker` stays a native `Agent`.";
+	"Blocked before launching: inside T3 Code each role runs in its own thread. Launch it with `delegate_task`, the title `<role>: <task>` and its brief as task.";
 
-export const DELEGATE_REASON =
-	"Blocked before launching: a `delegate_task` title starts with `explorer: `, `researcher: ` or `verifier: `. A `worker` stays a native `Agent` with `cwd`.";
+export const DELEGATE_REASON = `Blocked before launching: a \`delegate_task\` title starts with a role and a colon. The valid prefixes are ${THREAD_ROLES.map((role) => `\`${role}:\``).join(", ")}.`;
 
-const childReason = (role: RelayRole | undefined) =>
-	role
-		? `Blocked: this thread only relays one \`${role}\`. Read docs/ORCHESTRATION.md, call \`Agent\` with subagent_type ${role} and the brief, or resume it, and reply with its result verbatim.`
-		: "Blocked: this T3 child thread has no `pi-role:` marker in its first message, so it runs no tool.";
+const T3_ROLE: Record<ThreadRole, string> = { explorer: "research", researcher: "research", verifier: "review", worker: "general" };
 
-// El relevo corre en Haiku con poco razonamiento: solo lanza el Agent y copia su resultado.
-export const RELAY_TARGET = { providerInstanceId: "pi", model: "anthropic/claude-haiku-5-5", options: { thinking: "low" } };
-const T3_ROLE: Record<RelayRole, string> = { explorer: "research", researcher: "research", verifier: "review" };
+const csv = (value: unknown) =>
+	String(value ?? "")
+		.split(",")
+		.map((item) => item.trim())
+		.filter(Boolean);
 
-// El encargo original va al final: main-loop-guard le añade STOP_LINE una sola vez, corra antes o después.
-const relayBrief = (role: RelayRole, task: string, agentDir: string) =>
-	`pi-role: ${role}\nRead ${join(agentDir, "docs", "ORCHESTRATION.md")}, then call Agent once with subagent_type ${role}, run_in_background false and the brief below as prompt, unchanged. Reply with its result verbatim and nothing else. On a follow-up message, resume that agent with the message and reply with its result verbatim.\n\n${task}`;
+// Las herramientas que deja agents/<rol>.md: la regla de installExtensionToolScope de pi-subagents, sobre las herramientas ya cargadas.
+// Con algún `ext:` las herramientas de extensión son una lista cerrada, y `disallowed_tools` quita las suyas.
+function scope(fields: Record<string, unknown>, tools: readonly ToolInfo[]): Set<string> {
+	const entries = fields.tools === undefined ? ["*"] : csv(fields.tools);
+	const wildcard = entries.some((entry) => entry === "*" || entry.toLowerCase() === "all");
+	const builtins = new Set([...(wildcard ? BUILTIN_TOOL_NAMES : []), ...entries.filter((entry) => !entry.startsWith("ext:"))]);
+	const { extNames, narrowing } = parseExtSelectors(entries.filter((entry) => entry.startsWith("ext:")));
+	const denied = new Set([...csv(fields.disallowed_tools), ...Object.values(SUBAGENT_TOOL_NAMES)]);
+	const allowed = ({ name, sourceInfo }: ToolInfo) => {
+		if (denied.has(name)) return false;
+		if (BUILTIN_TOOL_NAMES.includes(name)) return builtins.has(name);
+		if (!extNames.size) return true;
+		const names = extensionCanonicalNames(sourceInfo.path);
+		if (!names.some((n) => extNames.has(n))) return false;
+		const only = names.map((n) => narrowing.get(n)).find(Boolean);
+		return !only || only.has(name);
+	};
+	return new Set(tools.filter(allowed).map((tool) => tool.name));
+}
 
-const MARKER = new RegExp(`^pi-role: (${RELAY_ROLES.join("|")})\\s*$`, "m");
-
-const textOf = (content: unknown) =>
-	typeof content === "string" ? content : Array.isArray(content) ? content.map((block) => block?.text ?? "").join("\n") : "";
-
-// El rol del hijo sale de la marca de su primer mensaje de usuario, que T3 envía como «Act as the … sub-agent for this task.».
-// Se lee de la sesión en cada llamada, así que un turno siguiente lo conserva.
-function childRole(entries: readonly any[]): RelayRole | undefined {
-	const first = entries.find((entry) => entry?.type === "message" && entry.message?.role === "user");
-	return textOf(first?.message?.content).match(MARKER)?.[1] as RelayRole | undefined;
+// Como pi-subagents, el contenido de cada skill de `skills:` va en el prompt. pi ya cargó las suyas: se lee su fichero.
+function skillBlocks(fields: Record<string, unknown>, loaded: readonly { name: string; filePath: string }[], cwd: string) {
+	return csv(typeof fields.skills === "string" ? fields.skills : "")
+		.filter((name) => name !== "none")
+		.map((name) => {
+			const found = loaded.find((skill) => skill.name === name);
+			return { name, content: found ? readFileSync(found.filePath, "utf8").trim() : preloadSkills([name], cwd)[0].content };
+		});
 }
 
 // El tipo del agente que lanza o reanuda un Agent. Uno reanudado tiene el tipo de su id, no el de subagent_type.
@@ -51,47 +73,67 @@ function agentType(input: Record<string, unknown>, entries: readonly unknown[]):
 	return typeof type === "string" ? type.toLowerCase() : undefined;
 }
 
-function insideDocs(path: unknown, cwd: string, agentDir: string): boolean {
-	if (typeof path !== "string" || !path.trim()) return false;
-	const bare = path.trim().replace(/^@/, "");
-	const target = realLocation(resolve(cwd, bare.startsWith("~/") ? join(homedir(), bare.slice(2)) : bare));
-	const rel = relative(realLocation(join(agentDir, "docs")), target);
-	return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
-}
-
-export function createT3Threads(env: Record<string, string | undefined> = process.env, agentDir?: string) {
+export function createT3Threads(env: Record<string, string | undefined> = process.env, table: typeof configured = configured) {
 	return function t3Threads(pi: ExtensionAPI) {
-		const dir = () => agentDir ?? getAgentDir();
 		if (isT3Parent(env)) {
 			pi.on("before_agent_start", (event) => ({ systemPrompt: `${event.systemPrompt}\n\n${ADAPTER}` }));
 			pi.on("tool_call", (event, ctx) => {
 				const input = (event.input ?? {}) as Record<string, unknown>;
 				if (event.toolName === "Agent") {
 					const type = agentType(input, ctx.sessionManager.getBranch());
-					return RELAY_ROLES.some((role) => role === type) ? { block: true, reason: AGENT_REASON } : undefined;
+					return THREAD_ROLES.some((role) => role === type) ? { block: true, reason: AGENT_REASON } : undefined;
 				}
 				if (!event.toolName.endsWith("__delegate_task")) return undefined;
-				const role = relayRole(input.title);
+				const role = threadRole(input.title);
 				if (!role) return { block: true, reason: DELEGATE_REASON };
-				input.target = structuredClone(RELAY_TARGET);
-				input.isolation = "shared";
+				// El target del llamador manda: la tabla solo rellena lo que falta. Otro proveedor no recibe nada de la tabla de pi.
+				const own = (input.target ?? {}) as { providerInstanceId?: string; options?: Record<string, unknown> };
+				if (ctx.model && (own.providerInstanceId ?? "pi") === "pi") {
+					const { model, thinking } = table(ctx.model.provider, role);
+					const fill = thinking === INHERIT ? undefined : { thinking };
+					input.target = {
+						providerInstanceId: "pi",
+						model: model === INHERIT ? `${ctx.model.provider}/${ctx.model.id}` : model,
+						...own,
+						...(fill || own.options ? { options: { ...fill, ...own.options } } : {}),
+					};
+				}
+				if (typeof input.task === "string") input.task = `${roleMarker(role)}\n\n${input.task}`;
+				// Un worker edita en su propia copia del repositorio, salvo que el llamador diga otra cosa.
+				input.isolation = role === "worker" ? (input.isolation ?? "worktree") : "shared";
 				input.mode = "async";
 				input.role = T3_ROLE[role];
 				input.runtimeMode = "inherit";
 				delete input.interactionMode;
-				input.task = relayBrief(role, String(input.task ?? ""), dir());
 				return undefined;
 			});
-		} else if (isT3Child(env)) {
-			pi.on("tool_call", (event, ctx) => {
-				const input = (event.input ?? {}) as Record<string, unknown>;
-				const entries = ctx.sessionManager.getBranch();
-				const role = childRole(entries);
-				if (role && event.toolName === "Agent" && agentType(input, entries) === role) return undefined;
-				if (role && event.toolName === "get_subagent_result") return undefined;
-				if (role && event.toolName === "read" && insideDocs(input.path, ctx.cwd, dir())) return undefined;
-				return { block: true, reason: childReason(role) };
+		}
+		if (isT3Child(env)) {
+			// El rol lo fija la marca del primer prompt y queda en la sesión: un reinicio lo recupera, un mensaje posterior no lo cambia.
+			// La entrada se escribe con o sin marca, para que «sin rol» también sea una decisión de ese primer prompt.
+			let decided = false;
+			let role: ThreadRole | undefined;
+			let allowed: Set<string> | undefined;
+			pi.on("before_agent_start", async (event, ctx) => {
+				if (!decided) {
+					const saved = roleEntry(ctx.sessionManager.getEntries());
+					role = saved ? saved.role : markedRole(event.prompt);
+					if (!saved) pi.appendEntry(ROLE_ENTRY, { role });
+					decided = true;
+				}
+				if (!role) return undefined;
+				const { frontmatter, body } = parseAgentFrontmatter<Record<string, unknown>>(readFileSync(join(AGENTS, `${role}.md`), "utf8"));
+				allowed = scope(frontmatter, pi.getAllTools());
+				pi.setActiveTools([...allowed]);
+				// El prompt se arma como pi-subagents arma el de un subagente. Con prompt_mode replace, el del bucle principal no entra.
+				const config = { name: role, systemPrompt: body.trim(), promptMode: frontmatter.prompt_mode === "append" ? "append" : "replace" } as AgentConfig;
+				const extras = { skillBlocks: skillBlocks(frontmatter, event.systemPromptOptions?.skills ?? [], ctx.cwd) };
+				return { systemPrompt: buildAgentPrompt(config, ctx.cwd, await detectEnv(pi, ctx.cwd), event.systemPrompt, extras) };
 			});
+			// Respaldo del setActiveTools: una herramienta fuera del rol no corre aunque el turno ya la declarara.
+			pi.on("tool_call", (event) =>
+				allowed && !allowed.has(event.toolName) ? { block: true, reason: `Tool "${event.toolName}" is not available to the ${role}.` } : undefined,
+			);
 		}
 	};
 }

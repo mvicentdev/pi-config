@@ -27,6 +27,9 @@ function write(table: Table) {
 	else fs.rmSync(USER, { force: true });
 }
 
+/** Lo que rige para `agent` con la sesión en `provider`: la base y el fichero del usuario, leídos en cada llamada. */
+export const configured = (provider: string, agent: string) => effective(read(BASE), read(USER), provider, agent);
+
 const describe = ({ model, thinking }: { model: string; thinking: string }) =>
 	`${model === INHERIT ? "modelo de la sesión" : model} · ${thinking === INHERIT ? "razonamiento de la sesión" : thinking}`;
 
@@ -123,7 +126,7 @@ export default function subagentModels(pi: ExtensionAPI) {
 	pi.on("tool_call", (event, ctx) => {
 		if (event.toolName !== "Agent" || !ctx.model) return;
 		const input = event.input as { subagent_type?: string; model?: string; thinking?: string };
-		const { model, thinking } = effective(read(BASE), read(USER), ctx.model.provider, input.subagent_type ?? "");
+		const { model, thinking } = configured(ctx.model.provider, input.subagent_type ?? "");
 		if (model !== INHERIT) input.model = model;
 		if (thinking !== INHERIT) input.thinking = thinking;
 	});

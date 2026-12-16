@@ -4,6 +4,7 @@
 // Una orden que bloquea credentials-guard se le deja a él, para que su aviso no dependa del orden de carga.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { credentialsReason } from "../credentials-guard/credentials.ts";
+import { excludedInChild } from "../shared/t3.ts";
 import { blockReason, FILE_COMMANDS, fileCommand } from "./guard.ts";
 
 const DEFAULT_SNIPPET = "- bash: Execute bash commands (ls, grep, find, etc.)";
@@ -17,13 +18,14 @@ const GUARDED_SNIPPET = [
 ].join(" ");
 
 export default function bashGuard(pi: ExtensionAPI) {
-	pi.on("before_agent_start", (event) => {
-		if (!event.systemPrompt.includes(DEFAULT_SNIPPET)) return undefined;
+	// En un hilo hijo de T3 Code, el rol que excluye bash-guard la apaga, como a un subagente nativo.
+	pi.on("before_agent_start", (event, ctx) => {
+		if (excludedInChild("bash-guard", ctx) || !event.systemPrompt.includes(DEFAULT_SNIPPET)) return undefined;
 		return { systemPrompt: event.systemPrompt.replace(DEFAULT_SNIPPET, GUARDED_SNIPPET) };
 	});
 
 	pi.on("tool_call", (event, ctx) => {
-		if (event.toolName !== "bash") return undefined;
+		if (event.toolName !== "bash" || excludedInChild("bash-guard", ctx)) return undefined;
 		if (credentialsReason(String(event.input.command ?? ""))) return undefined;
 		const blocked = fileCommand(String(event.input.command ?? ""), ctx.cwd);
 		if (!blocked) return undefined;

@@ -16,6 +16,7 @@
 // inline-skills carga antes y antepone bloques <skill>. Se quitan para quedarse con lo que escribió el usuario.
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { injected } from "../shared/injected.ts";
+import { isT3Child } from "../shared/t3.ts";
 import { announce, DEFAULT_SCRATCH, prepareLaunch, SKILL_BLOCK, sessionHistory, toolCallReason } from "./guard.ts";
 
 export interface GuardPaths {
@@ -24,6 +25,8 @@ export interface GuardPaths {
 }
 
 export default function mainLoopGuard(pi: ExtensionAPI, paths: GuardPaths = {}) {
+	// Un hilo hijo de T3 Code es el subagente: no es el bucle principal.
+	if (isT3Child()) return;
 	// El agente se enteraba del límite al recibir el rechazo. Ahora lo lee antes de su primera llamada.
 	// Va en las líneas de read, grep y find, y en la regla que mandaba usarlas directo.
 	pi.on("before_agent_start", (event) => {

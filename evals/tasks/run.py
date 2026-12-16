@@ -239,8 +239,9 @@ def run_once(task, package, model=None, timeout=RUN_TIMEOUT, parent=None, home=A
     """Runs pi once on a fresh copy of the task with the rules package package, and verifies the end state.
     With subagent_models, a JSON file, its table goes over the user's in the run's own subagent-models.json."""
     w = fresh(task, parent)
+    # A run started from a T3 thread must behave like one from a plain shell, so no T3* variable goes down.
     env = {k: v for k, v in os.environ.items()
-           if k not in ("PI_SESSION_FILE", "PI_SESSION_ID", "PI_CODING_AGENT_SESSION_DIR")}
+           if k not in ("PI_SESSION_FILE", "PI_SESSION_ID", "PI_CODING_AGENT_SESSION_DIR") and not k.startswith("T3")}
     agent = env["PI_CODING_AGENT_DIR"] = agent_dir(os.path.join(w, "agent"), package, home)
     if subagent_models:   # the mirror links the user's file: replace the link, never write through it
         mine = os.path.join(agent, "subagent-models.json")

@@ -8,6 +8,9 @@ import { extensionCanonicalNames } from "../../vendor/pi-subagents/src/agent-run
 import { createReviewGuard } from "./index.ts";
 import { GO_REASON, PUBLISH_REASON } from "./review.ts";
 
+// La prueba no depende del hilo de T3 en el que corra quien la lanza.
+delete process.env.T3CODE_THREAD_ID;
+
 const DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(DIRECTORY, "..", "..");
 const REFUSED = { block: true, reason: PUBLISH_REASON };
@@ -412,6 +415,14 @@ test("ningún subagente carga la extensión", () => {
 });
 
 // T3 Code despierta al bucle principal con un mensaje de usuario al acabar un hilo hijo.
+test("un despertar de T3 Code no es el visto bueno del usuario", () => {
+	const s = session();
+	s.edit();
+	s.agent("verifier", "Verdict: pass");
+	s.say("Delegated task task-1 (revisar) in child thread thread:delegated-task:abc [completed]:\nListo.");
+	assert.deepEqual(s.push(), NO_GO);
+});
+
 const wake = (title: string, summary: string, status = "completed") =>
 	`Delegated task task-1 (${title}) in child thread thread:delegated-task:abc [${status}]:\n${summary}`;
 const delegate = (s: ReturnType<typeof session>, title: string) => s.run("mcp__t3-code__delegate_task", { title, task: "Revisa." });
@@ -458,4 +469,55 @@ test("un hilo verifier no cubre un cambio hecho mientras corría, ni uno que fal
 	s.say(wake("verifier: revisar", "Verdict: pass", "failed"), "rpc");
 	s.say();
 	assert.deepEqual(s.push(), REFUSED);
+});
+
+test("un despertar [completed] de un worker en hilo cuenta como un cambio nuevo", () => {
+	const s = session();
+	s.edit();
+	delegate(s, "Verifier : revisar");
+	s.say(wake("Verifier : revisar", "Verdict: pass"), "rpc");
+	s.say();
+	assert.equal(s.push(), undefined);
+	delegate(s, "worker: arreglar");
+	s.say(wake("worker: arreglar", "Hecho."), "rpc");
+	s.say();
+	assert.deepEqual(s.push(), REFUSED);
+	delegate(s, "verifier: revisar");
+	s.say(wake("verifier: revisar", "Verdict: pass"), "rpc");
+	s.say();
+	assert.equal(s.push(), undefined);
+});
+
+test("solo un despertar [completed] de un verifier tras el último cambio deja publicar", () => {
+	for (const status of ["stopped", "cancelled", "failed", "interrupted"]) {
+		const s = session();
+		s.edit();
+		delegate(s, "verifier: revisar");
+		s.say(wake("verifier: revisar", "Verdict: pass", status), "rpc");
+		s.say();
+		assert.deepEqual(s.push(), REFUSED, status);
+	}
+});
+
+test("un despertar de worker, sea cual sea su estado, cuenta como un cambio nuevo", () => {
+	for (const status of ["completed", "stopped", "cancelled", "failed", "interrupted"]) {
+		const s = session();
+		s.edit();
+		delegate(s, "verifier: revisar");
+		s.say(wake("verifier: revisar", "Verdict: pass"), "rpc");
+		s.say();
+		delegate(s, "worker: arreglar");
+		s.say(wake("worker: arreglar", "Parado.", status), "rpc");
+		s.say();
+		assert.deepEqual(s.push(), REFUSED, status);
+	}
+});
+
+test("en un hilo hijo de T3 Code el guard no registra nada: es el subagente", () => {
+	process.env.T3CODE_THREAD_ID = "thread:delegated-task:abc";
+	try {
+		assert.equal(session().handlers.size, 0);
+	} finally {
+		delete process.env.T3CODE_THREAD_ID;
+	}
 });

@@ -11,7 +11,7 @@ initTheme("dark");
 const USER = path.join(process.env.PI_CODING_AGENT_DIR!, "subagent-models.json");
 const MODELS = [
 	{ provider: "openai-codex", id: "gpt-6-sol", name: "Sol", reasoning: false },
-	{ provider: "anthropic", id: "claude-sonnet-5", name: "Sonnet", reasoning: true, thinkingLevelMap: {} },
+	{ provider: "anthropic", id: "claude-sonnet-5-5", name: "Sonnet", reasoning: true, thinkingLevelMap: {} },
 ];
 
 // `ui.custom` abre cada selector: la prueba responde con el valor elegido, o null para cancelar.
@@ -49,7 +49,7 @@ test("guarda el modelo y el razonamiento elegidos para el proveedor de la sesió
 });
 
 test("elegir lo común no deja nada en el fichero del usuario", async () => {
-	await runCommand(["explorer", "anthropic/claude-sonnet-5", "medium"]);
+	await runCommand(["explorer", "anthropic/claude-sonnet-5-5", "medium"]);
 	assert.equal(fs.existsSync(USER), false);
 });
 
@@ -60,17 +60,17 @@ test("heredar de la sesión guarda solo lo que difiere de la base", async () => 
 });
 
 test("cada selector ofrece sus opciones y marca lo común", async () => {
-	const { asked } = await runCommand(["explorer", "anthropic/claude-sonnet-5", "high"]);
+	const { asked } = await runCommand(["explorer", "anthropic/claude-sonnet-5-5", "high"]);
 	const [agents, models, levels] = asked;
 	assert.match(agents, /Subagente \(sesión en anthropic\)/);
-	assert.match(agents, /explorer.*anthropic\/claude-sonnet-5 · medium/);
+	assert.match(agents, /explorer.*anthropic\/claude-sonnet-5-5 · medium/);
 	assert.match(agents, /worker.*modelo de la sesión · medium/);
 	assert.ok(agents.indexOf("explorer") < agents.indexOf("researcher") && agents.indexOf("researcher") < agents.indexOf("worker"));
 	assert.match(models, /Modelo de explorer/);
-	assert.match(models, /anthropic\/claude-sonnet-5\s+común/);
+	assert.match(models, /anthropic\/claude-sonnet-5-5\s+común/);
 	assert.match(models, /openai-codex\/gpt-6-sol\s+Sol/);
-	assert.ok(models.indexOf("modelo de la sesión") < models.indexOf("anthropic/claude-sonnet-5"));
-	assert.ok(models.indexOf("anthropic/claude-sonnet-5") < models.indexOf("openai-codex/gpt-6-sol"));
+	assert.ok(models.indexOf("modelo de la sesión") < models.indexOf("anthropic/claude-sonnet-5-5"));
+	assert.ok(models.indexOf("anthropic/claude-sonnet-5-5") < models.indexOf("openai-codex/gpt-6-sol"));
 	assert.match(levels, /Razonamiento de explorer/);
 	assert.doesNotMatch(levels, /xhigh/);
 	assert.match(levels, /medium\s+común/);

@@ -9,6 +9,9 @@ import { extensionCanonicalNames } from "../../vendor/pi-subagents/src/agent-run
 import { fileCommand } from "./guard.ts";
 import bashGuard from "./index.ts";
 
+// La prueba no depende del hilo de T3 en el que corra quien la lanza.
+delete process.env.T3CODE_THREAD_ID;
+
 const DIRECTORY = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(DIRECTORY, "..", "..");
 
@@ -51,6 +54,23 @@ test("todo subagente excluye la extensión", () => {
 		const text = readFileSync(join(ROOT, "agents", file), "utf8");
 		const excluded = (text.match(/^exclude_extensions:(.*)$/m)?.[1] ?? "").split(",").map((name) => name.trim().toLowerCase());
 		assert.ok(names.some((name) => excluded.includes(name)), `${file} excluye bash-guard`);
+	}
+});
+
+// Un hilo hijo de T3 Code carga todas las extensiones. Su rol, guardado en la sesión, excluye la guarda como lo haría pi-subagents.
+test("en un hilo hijo de T3 Code el rol que excluye la extensión la apaga", () => {
+	process.env.T3CODE_THREAD_ID = "thread:delegated-task:x";
+	try {
+		const inChild = (role: string | undefined) => ({ ...ctx, sessionManager: { getEntries: () => [{ type: "custom", customType: "pi-role", data: { role } }] } });
+		const cat = { toolName: "bash", input: { command: "cat src/App.ts" } };
+		for (const role of ["explorer", "researcher", "verifier", "worker"]) {
+			assert.equal(toolCall()(cat, inChild(role)), undefined, role);
+			assert.equal(handler("before_agent_start")({ systemPrompt: PI_PROMPT }, inChild(role)), undefined, role);
+		}
+		assert.equal(toolCall()(cat, inChild(undefined)).block, true);
+		assert.equal(toolCall()(cat, { ...ctx, sessionManager: { getEntries: () => [] } }).block, true);
+	} finally {
+		delete process.env.T3CODE_THREAD_ID;
 	}
 });
 

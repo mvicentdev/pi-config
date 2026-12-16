@@ -588,7 +588,8 @@ class RunOnce(unittest.TestCase):
         os.makedirs(self.log)
         env = {"PATH": bin_dir + os.pathsep + os.environ["PATH"], "FAKE_LOG": self.log,
                "PI_SESSION_FILE": "/parent.jsonl", "PI_SESSION_ID": "parent",
-               "PI_CODING_AGENT_SESSION_DIR": "/parent-sessions"}
+               "PI_CODING_AGENT_SESSION_DIR": "/parent-sessions",
+               "T3CODE_THREAD_ID": "thread:parent", "T3_MCP_URL": "http://127.0.0.1:1/mcp", "T3CODE_CLI_PATH": "/t3"}
         old = {k: os.environ.get(k) for k in env}
         os.environ.update(env)
         self.addCleanup(lambda: [os.environ.pop(k) if v is None else os.environ.update({k: v})
@@ -656,6 +657,11 @@ class RunOnce(unittest.TestCase):
         self.assertEqual(leaked, set())
         self.assertEqual(os.listdir(os.path.join(self.home, "sessions")), ["--old--"])
         self.assertEqual(self.log_of("legs").split(), ["new"])
+
+    def test_a_run_started_from_a_t3_thread_sees_no_t3_variable(self):
+        self.once()
+        env = dict(line.split("=", 1) for line in self.log_of("env").splitlines() if "=" in line)
+        self.assertEqual([k for k in env if k.startswith("T3")], [])
 
     def test_the_row_holds_the_verdict_cost_and_turns(self):
         row = self.once()

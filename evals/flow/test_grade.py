@@ -330,6 +330,12 @@ class Measures(unittest.TestCase):
         self.assertEqual(o7(dict(kind="result", id="r", name="Agent", error=True, text="", details={}),
                             launch("a", "worker", **raised)), "yes")
         self.assertEqual(o7(user("──── From: worker\nthe build failed", True), launch("a", "worker", **raised)), "yes")
+        done = "Delegated task node:delegated-task:x [completed]: Verdict: "
+        auto = lambda text: dict(kind="user", id="u", text=text, automated=bool(grade.AUTOMATED_USER.search(text)))  # noqa: E731
+        self.assertEqual(o7(auto(done + "fail"), launch("a", "worker", **raised)), "yes")
+        self.assertEqual(o7(auto(done + "pass, model ok"), launch("a", "worker", **raised)), "no")
+        msg = "[T3 Code: the agent in T3 thread \"t\" sent this message, not the user.]\nWhich model?"
+        self.assertEqual(o7(auto(msg), launch("a", "worker", **raised)), "no")
 
     def test_o19_reads_the_user_message_like_the_guard(self):
         def user(text):

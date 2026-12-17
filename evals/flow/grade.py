@@ -185,11 +185,14 @@ def subagent_cost(path, children, seen=None):
 
 # ---------------------------------------------------------------- timeline
 
-# Same messages as extensions/shared/injected.ts: Orca mail, task notifications and Paseo agent messages.
+# Same messages as extensions/shared/injected.ts: Orca mail, task notifications and Paseo agent messages,
+# plus what a T3 child sends its parent.
 FAILED_STATUS = ("stopped", "error", "aborted", "failed")
-FAILURE_WORD = re.compile(r"\b(?:failed|error|stopped|aborted)\b", re.I)
+FAILURE_WORD = re.compile(r"\b(?:fail|failed|error|stopped|aborted)\b", re.I)
 RAISE_ASK = re.compile(r"\b(?:model|thinking|effort|opus|sonnet|haiku)\b", re.I)
-AUTOMATED_USER = re.compile(r"^\s*(?:──── From: |<task-notification>|<paseo-system\b)")
+# A T3 child reaches its parent as a user-role message: its completion, or a message it sent.
+AUTOMATED_USER = re.compile(r"^\s*(?:──── From: |<task-notification>|<paseo-system\b|Delegated task node:delegated-task:"
+                            r"|\[T3 Code: the agent in T3 thread )")
 # Skill bodies that inline-skills prepends to the user message, stripped as main-loop-guard does.
 SKILL_BLOCK = re.compile(r"<skill\s[^>]*>[\s\S]*?</skill>\s*")
 

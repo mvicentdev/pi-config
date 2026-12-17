@@ -11,8 +11,8 @@ The main conversation holds only the main loop. Each subagent works in its own t
 - A `worker` thread forks from the HEAD of the parent branch, so commit the changes it needs first. Uncommitted edits stay out of its copy.
 - `delegate_task` always launches in async mode and returns at once. The foreground rule for `Agent` does not apply here.
   `Agent` is blocked for these roles.
-- T3 creates the worker's worktree with `isolation: worktree` by default, and a branch that starts with `t3/`, only when
-  the conversation's project is the repository being changed. It does not report them.
+- T3 creates the worker's worktree with `isolation: worktree` by default, and a branch that starts with `t3/`.
+  It does so only when the conversation's project is the repository being changed. It does not report them.
   After the launch, find both with `git worktree list` and record the branch in the register.
 - When the conversation runs in another folder, the main loop creates the worktree and the branch before the launch.
   It passes `isolation: shared` and puts the absolute path of the worktree in the brief.

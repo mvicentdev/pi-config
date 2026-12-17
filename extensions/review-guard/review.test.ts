@@ -314,6 +314,21 @@ test("el estado rehecho lee los mensajes del usuario", () => {
 	assert.equal(rebuild([...edited, user("Ok. Subimos", 3), record("verifier", "completed", "Verdict: pass", 4, 5)]).awaitingGo(), false);
 });
 
+test("el estado rehecho repite los despertares de T3 Code como el estado vivo", () => {
+	const user = (text: string, timestamp: number) => ({ type: "message", message: { role: "user", content: [{ type: "text", text }], timestamp } });
+	const wake = (title: string, summary: string) => `Delegated task t1 (${title}) in child thread thread:delegated-task:abc [completed]:\n${summary}`;
+	const delegate = (id: string, title: string, at: number) => [call(id, "mcp__t3-code__delegate_task", { title, task: "x" }, at), result(id, "mcp__t3-code__delegate_task", at + 1)];
+	const worker = [...delegate("d1", "worker: arreglar", 1), user(wake("worker: arreglar", "Hecho."), 3)];
+	const verifier = [...delegate("d2", "verifier: revisar", 4), user(wake("verifier: revisar", "Verdict: pass"), 6)];
+	const go = rebuild([...worker, ...verifier, user("sí", 7)]);
+	assert.notEqual(go.changedAt, undefined);
+	assert.equal(go.unreviewed(), false);
+	assert.equal(go.awaitingGo(), false);
+	// Un worker que acaba tras el verifier vuelve a bloquear, y un verifier sin lanzamiento no cuenta.
+	assert.equal(rebuild([...worker, ...verifier, ...delegate("d3", "worker: otro", 8), user(wake("worker: otro", "Hecho."), 10), user("sí", 11)]).unreviewed(), true);
+	assert.equal(rebuild([...worker, user(wake("verifier: revisar", "Verdict: pass"), 6)]).unreviewed(), true);
+});
+
 test("el aviso del visto bueno pide preguntar al usuario en dos frases en inglés", () => {
 	assert.match(GO_REASON, /^Blocked before publishing:/);
 	assert.match(GO_REASON, /user/);

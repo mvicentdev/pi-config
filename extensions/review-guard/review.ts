@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { injected } from "../shared/injected.ts";
+import { parseWake, threadRole } from "../shared/t3.ts";
 
 export { injected };
 
@@ -22,6 +23,13 @@ export class ReviewState {
 
 	change(at: number): void {
 		this.changedAt = Math.max(this.changedAt ?? at, at);
+	}
+
+	// Los lanzamientos de verifier en hilo de T3 Code que aún no han acabado, por título, el más antiguo primero.
+	launches = new Map<string, number[]>();
+
+	launch(title: string, at: number): void {
+		this.launches.set(title, [...(this.launches.get(title) ?? []), at]);
 	}
 
 	pass(startedAt: number): void {
@@ -62,6 +70,16 @@ export function applyAgent(state: ReviewState, outcome: AgentOutcome): void {
 	const type = outcome.type.toLowerCase();
 	if (type === "worker" && FINISHED.has(outcome.status)) state.change(outcome.completedAt);
 	if (type === "verifier" && SUCCEEDED.has(outcome.status) && verdictPasses(outcome.report)) state.pass(outcome.startedAt);
+}
+
+// Un hilo worker deja cambios que el padre no ve, también si lo paran o falla: cualquier despertar suyo es un cambio nuevo.
+// Solo un hilo lanzado como verifier y acabado con [completed] cuenta. Un Verdict: pass bajo otro título o estado no desbloquea.
+export function applyWake(state: ReviewState, text: string, at: number): void {
+	const wake = parseWake(text);
+	const role = wake && threadRole(wake.title);
+	if (role === "worker") state.change(at);
+	const startedAt = wake && role === "verifier" ? state.launches.get(wake.title)?.shift() : undefined;
+	if (wake?.status === "completed" && startedAt !== undefined) applyAgent(state, { type: "verifier", status: wake.status, report: wake.summary, startedAt, completedAt: at });
 }
 
 // edit y write cambian siempre un fichero. lsp_fix solo con write: true.
@@ -118,6 +136,8 @@ export function agentTypes(entries: readonly unknown[]): Map<string, string> {
 export function rebuild(entries: readonly unknown[]): ReviewState {
 	const state = new ReviewState();
 	const inputs = new Map<string, unknown>();
+	// El lanzamiento de un verifier cuenta desde que su llamada acaba bien, con la hora del mensaje que la hizo.
+	const pending = new Map<string, { title: string; at: number }>();
 	for (const raw of entries) {
 		const entry = (raw ?? {}) as Entry;
 		if (entry.type === "custom" && entry.customType === "subagents:record") {
@@ -126,12 +146,25 @@ export function rebuild(entries: readonly unknown[]): ReviewState {
 			continue;
 		}
 		const message = entry.type === "message" ? entry.message : undefined;
-		if (message?.role === "user" && typeof message.timestamp === "number" && !injected(textOf(message.content)))
-			state.speak(message.timestamp);
-		if (message?.role === "assistant" && Array.isArray(message.content)) {
-			for (const block of message.content) if (block?.type === "toolCall") inputs.set(block.id, block.arguments);
+		if (message?.role === "user" && typeof message.timestamp === "number") {
+			const text = textOf(message.content);
+			if (!injected(text)) state.speak(message.timestamp);
+			applyWake(state, text, message.timestamp);
 		}
-		if (message?.role !== "toolResult" || message.isError === true) continue;
+		if (message?.role === "assistant" && Array.isArray(message.content)) {
+			for (const block of message.content) {
+				if (block?.type !== "toolCall") continue;
+				inputs.set(block.id, block.arguments);
+				const title = String(block.arguments?.title ?? "");
+				if (/__delegate_task$/.test(String(block.name)) && threadRole(title) === "verifier")
+					pending.set(block.id, { title, at: typeof message.timestamp === "number" ? message.timestamp : 0 });
+			}
+		}
+		if (message?.role !== "toolResult") continue;
+		const launch = pending.get(String(message.toolCallId));
+		pending.delete(String(message.toolCallId));
+		if (message.isError === true) continue;
+		if (launch) state.launch(launch.title, launch.at);
 		const toolName = String(message.toolName);
 		const at = typeof message.timestamp === "number" ? message.timestamp : 0;
 		if (changesFiles(toolName, inputs.get(String(message.toolCallId)))) state.change(at);

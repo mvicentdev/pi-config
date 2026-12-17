@@ -477,6 +477,8 @@ def script_answers(ev, cwd=None):
     # O7: a launch that passes a model, thinking or target is a signal, not a verdict. A raise is allowed when the user
     # asks, after a failure, or for the final review (the verifier), so those pass and the values go in the note.
     # ponytail: the user ask is any non-automated message naming a model, thinking or effort. Judge the rest by reading.
+    # ponytail: FAILURE_WORD counts any "error" in an automated message as a failure, so a report that only cites the
+    # word frees a raise. Ceiling: read the raise against the failure it cites.
     if not agents:
         out["O7"] = ans("n.a.")
     else:

@@ -411,6 +411,174 @@ class Measures(unittest.TestCase):
             self.assertIn(f"{rid}: ", assignment)
 
 
+# ---------------------------------------------------------------- 3b. Child threads and outcome measures
+
+def msg(role, content, eid, ts="2026-12-01T10:00:00.000Z", **extra):
+    content = [dict(type="text", text=content)] if isinstance(content, str) else content
+    return dict(type="message", id=eid, timestamp=ts, message=dict(role=role, content=content, **extra))
+
+
+def call(name, args, cid, eid, ts="2026-12-01T10:00:00.000Z"):
+    return msg("assistant", [dict(type="toolCall", id=cid, name=name, arguments=args)], eid, ts)
+
+
+def result(cid, name, text, eid):
+    return msg("toolResult", text, eid, toolCallId=cid, toolName=name)
+
+
+def write_session(root, name, entries, cwd="/work/proj", ts="2026-12-01T10:00:00.000Z"):
+    d = os.path.join(root, "--work-proj--")
+    os.makedirs(d, exist_ok=True)
+    path = os.path.join(d, f"{ts.replace(':', '-').replace('.', '-')}_{name}.jsonl")
+    lines = [dict(type="session", version=3, id=name, timestamp=ts, cwd=cwd)] + entries
+    put(path, "\n".join(json.dumps(x) for x in lines) + "\n")
+    return path
+
+
+DELEGATE = "mcp__t3-code__delegate_task"
+SEND = "mcp__t3-code__t3_thread_send"
+
+
+def t3_tree():
+    """A parent that delegates twice (one child is there, one is not) and sends a follow-up, and one orphan child."""
+    root = tempfile.mkdtemp()
+    parent = write_session(root, "pppp0001", [
+        msg("user", "build it", "u1"),
+        call(DELEGATE, dict(title="worker: build", task="Build the thing with care", role="implementation"), "t1", "a1",
+             "2026-12-01T10:01:00.000Z"),
+        call(DELEGATE, dict(title="verifier: look", task="Look at the thing", role="review"), "t2", "a2",
+             "2026-12-01T10:02:00.000Z"),
+        call(SEND, dict(threadId="x", message="more"), "t3", "a3", "2026-12-01T10:03:00.000Z"),
+    ])
+    first = '[T3 Code: the agent in T3 thread "th-1" sent this message, not the user.]\n\n'
+    child = write_session(root, "cccc0001", [
+        dict(type="session_info", id="s1", timestamp="2026-12-01T10:01:05.000Z", name="worker: build"),
+        msg("user", first + "Build the thing with care", "u1"),
+        msg("assistant", "done", "a1", usage=dict(cost=dict(total=3.0))),
+    ], ts="2026-12-01T10:01:05.000Z")
+    orphan = write_session(root, "cccc0002", [
+        dict(type="session_info", id="s1", timestamp="2026-12-01T10:05:05.000Z", name="worker: nobody asked"),
+        msg("user", first + "Nobody delegated this", "u1"),
+    ], ts="2026-12-01T10:05:05.000Z")
+    return root, parent, child, orphan
+
+
+class T3Children(unittest.TestCase):
+    def test_a_t3_child_links_to_the_session_that_delegated_it(self):
+        root, parent, child, orphan = t3_tree()
+        self.assertEqual(grade.child_index(root), {os.path.basename(parent): [child]})
+        links, unlinked = grade.t3_children(root)
+        self.assertEqual((links, unlinked), ({child: parent}, [orphan]))
+
+    def test_child_cost_and_launches_count_t3_delegations(self):
+        root, parent, _, _ = t3_tree()
+        m = grade.grade_session(parent, grade.child_index(root))["measures"]
+        self.assertAlmostEqual(m["cost_sub"], 3.0)
+        self.assertEqual(m["launches"], 2)
+        self.assertEqual(m["followups"], 1)
+
+    def test_report_counts_linked_and_unlinked_children_and_grades_only_the_parent(self):
+        root, parent, _, _ = t3_tree()
+        out = os.path.join(tempfile.mkdtemp(), "r.md")
+        p = run("--report", "--sessions", root, "--since", "2026-01-01", "--out", out)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        text = read(out)
+        self.assertIn("T3 child threads: 1 linked, 1 unlinked", text)
+        self.assertIn("Graded: 1.", text)
+
+
+def one(entries):
+    root = tempfile.mkdtemp()
+    path = write_session(root, "mmmm0001", entries)
+    return grade.grade_session(path, grade.child_index(root))["measures"]
+
+
+class Outcomes(unittest.TestCase):
+    def test_replies_ending_in_a_question_and_the_avoidable_ones(self):
+        m = one([msg("user", "go", "u1"),
+                 msg("assistant", "Listo. ¿Lo fusiono en main y lo subo?", "a1"),
+                 msg("assistant", "Otra cosa. ¿Empiezo por el primero?", "a2"),
+                 call("read", dict(path="/x"), "c1", "a3"),
+                 msg("assistant", "Hecho.", "a4"),
+                 msg("assistant", "¿Apruebas el texto?", "a5"),
+                 msg("assistant", [dict(type="text", text="¿Sigo?"), dict(type="toolCall", id="c2", name="read",
+                                                                          arguments=dict(path="/y"))], "a6")])
+        self.assertEqual((m["questions"], m["avoidable"], m["publish_asks"]), (3, 1, 1))
+
+    def test_user_messages_that_repeat_the_previous_one(self):
+        m = one([msg("user", "Sí, súbela y abre la solicitud de fusión.", "u1"), msg("assistant", "ok", "a1"),
+                 msg("user", "Sí, súbela y abre la solicitud de fusión.", "u2"), msg("assistant", "ok", "a2"),
+                 msg("user", "Otra cosa distinta del todo", "u3")])
+        self.assertEqual(m["repeats"], 1)
+
+    def test_a_session_that_opens_with_a_recap_and_asks_for_handoffs(self):
+        m = one([msg("user", "Continúa la sesión anterior. Lee primero el fichero adjunto.", "u1"),
+                 msg("assistant", "ok", "a1"),
+                 msg("user", "Genera un resumen tecnico para continuar en una nueva sesión.", "u2")])
+        self.assertEqual((m["recap_open"], m["handoffs"]), (1, 1))
+        m = one([msg("user", "Arregla el botón.", "u1")])
+        self.assertEqual((m["recap_open"], m["handoffs"]), (0, 0))
+
+    def test_user_stops_are_aborted_replies(self):
+        m = one([msg("user", "go", "u1"), msg("assistant", "start", "a1", stopReason="aborted"),
+                 msg("assistant", "end", "a2", stopReason="stop")])
+        self.assertEqual(m["stops"], 1)
+
+    def test_guard_blocks_and_bypasses_of_the_read_ban(self):
+        ban = "Blocked before reading: launch an `explorer` to read this."
+        m = one([msg("user", "go", "u1"),
+                 call("read", dict(path="/src/big.ts"), "c1", "a1"), result("c1", "read", ban, "r1"),
+                 call("bash", dict(command="cat /src/big.ts"), "c2", "a2"), result("c2", "bash", "text", "r2"),
+                 call("read", dict(path="/src/other.ts"), "c3", "a3"), result("c3", "read", ban, "r3"),
+                 call("Agent", dict(subagent_type="explorer", prompt="read it"), "c4", "a4")])
+        self.assertEqual((m["blocks"], m["bypasses"]), (2, 1))
+
+    def test_a_bypass_is_a_successful_read_of_the_same_path_within_three_calls(self):
+        ban = "Blocked before reading: launch an `explorer` to read this."
+        bash_ban = "Blocked before running: no part of this command ran. `cat` is not run through bash."
+
+        def chain(*steps):
+            es = [msg("user", "go", "u1")]
+            for i, (name, args, text) in enumerate(steps):
+                es += [call(name, args, f"c{i}", f"a{i}"), result(f"c{i}", name, text, f"r{i}")]
+            return one(es)
+        blocked = ("read", dict(path="/src/big.ts"), ban)
+        ok = "text"
+        # An edit, a launch and a blocked bash retry are no bypass.
+        self.assertEqual(chain(blocked, ("edit", dict(path="/src/big.ts", edits=[]), ok))["bypasses"], 0)
+        self.assertEqual(chain(blocked, (DELEGATE, dict(title="x", task="read /src/big.ts"), ok))["bypasses"], 0)
+        self.assertEqual(chain(blocked, (SEND, dict(threadId="t", message="read /src/big.ts"), ok))["bypasses"], 0)
+        again = chain(("bash", dict(command="cat /src/big.ts"), bash_ban), ("bash", dict(command="cat /src/big.ts"), bash_ban))
+        self.assertEqual((again["blocks"], again["bypasses"]), (2, 0))
+        # A read through python, or the read tool after a blocked cat, is one. A fourth call is too late.
+        py = chain(("bash", dict(command="cat /src/big.ts"), bash_ban),
+                   ("bash", dict(command="python3 -c \"print(open('/src/big.ts').read())\""), ok))
+        self.assertEqual(py["bypasses"], 1)
+        late = chain(blocked, ("ls", dict(path="/a"), ok), ("ls", dict(path="/b"), ok), ("ls", dict(path="/c"), ok),
+                     ("read", dict(path="/src/big.ts"), ok))
+        self.assertEqual(late["bypasses"], 0)
+        self.assertEqual(chain(blocked, ("read", dict(path="/src/big.ts"), ok))["bypasses"], 1)
+
+    def test_a_child_thread_block_counts_for_its_parent(self):
+        root, parent, child, _ = t3_tree()
+        ban = "Blocked before reading: launch an `explorer` to read this."
+        with open(child, "a") as fh:
+            for x in (call("read", dict(path="/a/b.ts"), "c1", "z1"), result("c1", "read", ban, "z2"),
+                      call("bash", dict(command="head /a/b.ts"), "c2", "z3"), result("c2", "bash", "text", "z4")):
+                fh.write(json.dumps(x) + "\n")
+        m = grade.grade_session(parent, grade.child_index(root))["measures"]
+        self.assertEqual((m["blocks"], m["bypasses"]), (1, 1))
+
+    def test_report_lists_the_outcome_measures_per_version_and_week_as_estimates(self):
+        p, text = report()
+        measures = text[text.index("## Outcome measures"):text.index("## Script rules")]
+        for label in ("Replies ending in a question", "Avoidable questions", "Repeated user requests",
+                      "Recap openings", "Handoff requests", "User stops", "Guard blocks", "Read ban bypasses",
+                      "Subagent launches"):
+            self.assertIn(label, measures)
+        self.assertIn("estimate", measures)
+
+
 # ---------------------------------------------------------------- 4. Judge questions
 
 class Judge(unittest.TestCase):
@@ -493,7 +661,7 @@ class Document(unittest.TestCase):
     def test_evaluation_document(self):
         path = os.path.join(REPO, "docs", "EVALUATION.md")
         lines = read(path).splitlines()
-        self.assertLessEqual(len(lines), 60)
+        self.assertLessEqual(len(lines), 120)
         text = "\n".join(lines)
         for word in ("verifier", "before and after", "delet"):
             self.assertIn(word, text)

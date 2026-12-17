@@ -11,7 +11,12 @@ A rule costs context in every session. So it stays only while it changes what th
 - Run it when the user asks how the agents follow their rules.
 - Write the report outside the repository: `python3 evals/flow/grade.py --report --out /tmp/<work>/report.md`.
 - Read the outcome measures first. They count corrections, main loop cost, subagent cost and failed
-  subagents, per rules version and per week.
+  subagents, per rules version and per week. The report also estimates subagent launches, replies ending
+  in a question and avoidable questions. It estimates repeated requests, recap openings and handoff
+  requests. It estimates user stops, guard blocks and read ban bypasses.
+- Child threads count as subagents. The report links each one to the session that launched it, so
+  their cost and guard blocks reach the parent. It also counts the child threads it could not link.
+- The estimates come from patterns in the text. Read the cited entries before you change a rule.
 
 ## Rubric
 

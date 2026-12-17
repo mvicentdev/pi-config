@@ -19,6 +19,7 @@ docs/ORCHESTRATION.md and docs/PLANNING.md with one tag: hook, script, judge or 
 """
 import argparse
 import datetime
+import difflib
 import json
 import math
 import os
@@ -45,6 +46,17 @@ MEASURES = (("corrections", "Corrections the user asked for", False),
             ("cost_main", "Main loop cost", True),
             ("cost_sub", "Subagent cost", True),
             ("failed", "Failed or stopped subagents", False))
+# Estimates read from patterns in the session, listed apart from MEASURES: no retirement test uses them.
+OUTCOMES = (("launches", "Subagent launches"),
+            ("questions", "Replies ending in a question"),
+            ("avoidable", "Avoidable questions"),
+            ("publish_asks", "Publish go questions"),
+            ("repeats", "Repeated user requests"),
+            ("recap_open", "Recap openings"),
+            ("handoffs", "Handoff requests"),
+            ("stops", "User stops"),
+            ("blocks", "Guard blocks"),
+            ("bypasses", "Read ban bypasses"))
 
 
 # ---------------------------------------------------------------- rubric
@@ -126,11 +138,62 @@ def session_files(root):
 SUBAGENT_NAME = re.compile(r"^[\w-]+#\S+$")
 
 
-def child_index(root):
+T3_CHILD = re.compile(r'\s*\[T3 Code: the agent in T3 thread "')
+
+
+def t3_children(root):
+    """Child threads launched through the T3 Code IDE, as ({child path: parent path}, [unlinked child paths]).
+
+    A T3 child session has no parentSession. Its first user message comes from the T3 thread and its session_info
+    name is the title of the delegate_task call. The parent is the session whose latest delegate_task call before the
+    child started carries that task text, or else that title.
+    """
+    kids, launches = [], []
+    for p in session_files(root):
+        h = header(p)
+        if not h:
+            continue
+        with open(p, errors="replace") as fh:
+            raw = fh.read()
+        if not h.get("parentSession"):
+            name = first = None
+            for line in raw.splitlines()[1:40]:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                m = e.get("message") or {}
+                if e.get("type") == "session_info" and name is None:
+                    name = e.get("name")
+                if m.get("role") == "user":
+                    first = text_of(m.get("content"))
+                    break
+            if first is not None and T3_CHILD.match(first):
+                kids.append((p, h.get("timestamp") or "", name, first))
+        if "__delegate_task" in raw:
+            for e in load(p):
+                m = e.get("message") or {}
+                for b in m.get("content") or [] if m.get("role") == "assistant" else []:
+                    if isinstance(b, dict) and b.get("type") == "toolCall" and t3_launch(b.get("name")):
+                        a = b.get("arguments") or {}
+                        launches.append((p, e.get("timestamp") or "", a.get("title"), str(a.get("task") or "")[:80]))
+    links, unlinked = {}, []
+    for p, start, name, first in kids:
+        best = max(((bool(t) and t in first, ts, lp) for lp, ts, title, t in launches
+                    if lp != p and ts <= start and (title == name or (t and t in first))), default=None)
+        if best:
+            links[p] = best[2]
+        else:
+            unlinked.append(p)
+    return links, unlinked
+
+
+def child_index(root, t3=None):
     """Subagent session files by the file name of their parent session.
 
     A subagent's session has parentSession in its header and a session_info entry named type#id near the top.
     A /fork or /clone also has parentSession but no such name, so it is left out.
+    A T3 child thread has no parentSession, so t3_children finds its parent.
     """
     index = {}
     for p in session_files(root):
@@ -150,6 +213,8 @@ def child_index(root):
                     break
         if named:
             index.setdefault(os.path.basename(h["parentSession"]), []).append(p)
+    for child, parent in (t3 or t3_children(root))[0].items():
+        index.setdefault(os.path.basename(parent), []).append(child)
     return index
 
 
@@ -172,15 +237,15 @@ def cost_of(entries):
     return sum(entry_cost(e) for e in entries)
 
 
-def subagent_cost(path, children, seen=None):
+def descendants(path, children, seen=None):
+    """Every subagent session file below a session, at any depth."""
     seen = seen if seen is not None else set()
-    total = 0.0
+    out = []
     for c in children.get(os.path.basename(path), []):
-        if c in seen:
-            continue
-        seen.add(c)
-        total += cost_of(load(c)) + subagent_cost(c, children, seen)
-    return total
+        if c not in seen:
+            seen.add(c)
+            out += [c] + descendants(c, children, seen)
+    return out
 
 
 # ---------------------------------------------------------------- timeline
@@ -569,6 +634,124 @@ def script_answers(ev, cwd=None):
 
 # ---------------------------------------------------------------- outcome measures
 
+# ponytail: every pattern below is a heuristic on Spanish and English text. Read the flagged entries before you act.
+PUBLISH_ASK = re.compile(r"fusion|fusión|\bsubo\b|\bsubir|solicitud|publi", re.I)
+PRODUCT_ASK = re.compile(r"apru|confirm|spec|copy|registr|anot|decision|contrato|palet|textos|acept|mapa|imput|cuenta"
+                         r"|guard|figuras|«", re.I)
+RECAP = re.compile(r"continúa la sesión|continua la sesion|continuación|handoff|resumen t[eé]cnico|retom"
+                   r"|sesión anterior|sesion anterior|previous session|continue from|## Contexto|Lee primero|read first", re.I)
+HANDOFF_ASK = re.compile(r"resumen t[eé]cnico|HANDOFF|nueva sesi[oó]n|nueva tab|recuperado la sesi[oó]n|para retomar"
+                         r"|retomar la conversaci", re.I)
+# What each guard answers when it blocks a call, as the start of the tool result.
+GUARD_BLOCK = re.compile(r"^(?:Blocked before (?:publishing|reading|launching|writing|running)|Blocked: this "
+                         r"|Las reglas de escritura (?:bloquean|no pueden revisar))")
+READ_BAN = re.compile(r"^Blocked before reading: launch an `explorer`")
+BASH_BAN = re.compile(r"^Blocked before running: no part of this command ran\. `")
+
+
+def tool_calls(m):
+    return [b for b in m.get("content") or [] if isinstance(b, dict) and b.get("type") == "toolCall"] \
+        if isinstance(m.get("content"), list) else []
+
+
+def final_replies(entries):
+    """Text of each assistant message that makes no tool call."""
+    for e in entries:
+        m = e.get("message") or {}
+        if e.get("type") == "message" and m.get("role") == "assistant" and not tool_calls(m):
+            txt = text_of(m.get("content")).strip()
+            if txt:
+                yield txt
+
+
+def question_counts(entries):
+    asked, seen = dict(questions=0, avoidable=0, publish_asks=0), set()
+    for txt in final_replies(entries):
+        tail = re.sub(r"[*_`\s]+$", "", txt)
+        last = [x for x in tail.split("\n") if x.strip()][-1]
+        if not (last.rstrip("*_` ").endswith("?") or re.search(r"\?\s*[*_]*\s*$", tail[-300:])):
+            continue
+        key = re.sub(r"\W+", " ", last.lower()).strip()
+        asked["questions"] += 1
+        if PUBLISH_ASK.search(last):
+            asked["publish_asks"] += 1
+        elif key in seen or not PRODUCT_ASK.search(last):
+            asked["avoidable"] += 1
+        seen.add(key)
+    return asked
+
+
+def user_counts(ev):
+    """Repeated user requests, a session that opens with a recap, and requests for a handoff or a new session."""
+    users = [SKILL_BLOCK.sub("", x["text"]).strip() for x in ev if x["kind"] == "user" and not x["automated"]]
+    repeats = sum(1 for a, b in zip(users, users[1:])
+                  if len(b) < 2000 and difflib.SequenceMatcher(None, a[:300], b[:300]).ratio() >= 0.8)
+    first = users[0] if users else ""
+    return dict(repeats=repeats, recap_open=int(bool(RECAP.search(first[:1500])) or first.startswith("#")),
+                handoffs=sum(1 for t in users if len(t) <= 600 and HANDOFF_ASK.search(t)))
+
+
+READ_TOOLS = {"read", "grep", "find", "ls"}
+READ_VERB = {"cat", "sed", "head", "tail", "grep", "rg", "awk", "nl", "less", "jq"}
+SCRIPT_VERB = {"python", "python3", "perl", "node"}
+LOOKAHEAD = 3   # non-blocked calls after a blocked read in which a read of the same file counts as a bypass
+
+
+def file_names(call):
+    """The file names a call mentions: the last part of each word of its arguments that ends in an extension."""
+    words = re.findall(r"[^\s\"'|;&<>()=,\[\]{}]+", json.dumps(call.get("arguments") or {}, ensure_ascii=False))
+    return {w.rsplit("/", 1)[-1] for w in words if re.search(r"\.\w{1,5}$", w.rsplit("/", 1)[-1])}
+
+
+def reads_file(call, names=None):
+    """A read tool call, or a bash command that reads. With names, it must read one of them.
+
+    A bash command reads when a segment starts with cat, sed, head, tail, grep, rg, awk, nl, less or jq and holds the
+    name, or when it runs python, perl or node and holds the name anywhere. A write by sed -i or a redirect is no read.
+    """
+    if call.get("name") in READ_TOOLS:
+        return names is None or bool(names & file_names(call))
+    cmd = (call.get("arguments") or {}).get("command") or ""
+    if call.get("name") != "bash" or re.search(r"\bsed\s+-i|\btee\b|>>?\s*[^\s&]", cmd):
+        return False
+    for seg in re.split(r"&&|\|\||[;|\n]", cmd):
+        words = seg.split()
+        words = words[words[0] == "cd" and 2:] if words else words
+        verb = words[0].rsplit("/", 1)[-1] if words else ""
+        if verb in SCRIPT_VERB and (names is None or any(n in cmd for n in names)):
+            return True
+        if verb in READ_VERB and (names is None or any(n in seg for n in names)):
+            return True
+    return False
+
+
+def guard_counts(entries):
+    """Guard blocks, and bypasses of the read ban.
+
+    A bypass is a call the read ban or the bash guard blocked, that is a read (read, grep, find, ls or a bash read),
+    followed within the next 3 calls that no guard blocked by a call that succeeded and reads a file of the same
+    name. That call is a bash command that reads and does not write. After the read ban it may be the read tool too,
+    which the bash guard asks for. Edits, writes, launches and follow-ups are no bypass.
+    """
+    msgs = [e["message"] for e in entries if e.get("type") == "message"]
+    results = {m.get("toolCallId"): m for m in msgs if m.get("role") == "toolResult"}
+    calls = [b for m in msgs if m.get("role") == "assistant" for b in tool_calls(m)]
+    texts = [text_of((results.get(c.get("id")) or {}).get("content")) for c in calls]
+    is_blocked = [bool(GUARD_BLOCK.match(t)) for t in texts]
+    blocked, bypassed = sum(is_blocked), 0
+    for i, c in enumerate(calls):
+        ban = READ_BAN.match(texts[i]) or BASH_BAN.match(texts[i])
+        if not ban or not reads_file(c):
+            continue
+        names = file_names(c)
+        tools = ("read", "bash") if READ_BAN.match(texts[i]) else ("bash",)
+        later = [n for n in range(i + 1, len(calls)) if not is_blocked[n]][:LOOKAHEAD]
+        bypassed += bool(names) and any(
+            calls[n].get("name") in tools and reads_file(calls[n], names)
+            and calls[n].get("id") in results and not results[calls[n]["id"]].get("isError") for n in later)
+    return blocked, bypassed
+
+
 def measures(ev, path, children, entries):
     # Corrections the user asked for: a user message after a worker report. Before the next user message, a resume
     # of a worker that already reported follows it, or a new worker launch described as a correction.
@@ -590,8 +773,14 @@ def measures(ev, path, children, entries):
             stopped.setdefault(x["details"].get("agentId") or x["id"], x["id"])
         if x["kind"] == "status" and x.get("status") in ("stopped", "error", "aborted"):
             stopped.setdefault(x.get("agent") or x["id"], x["id"])
+    kids = [load(c) for c in descendants(path, children)]
+    blocks, bypasses = (sum(x) for x in zip(*(guard_counts(en) for en in [entries] + kids)))
+    stops = sum(1 for e in entries if (e.get("message") or {}).get("stopReason") == "aborted")
     return dict(corrections=corrections, cost_main=round(cost_of(entries), 4),
-                cost_sub=round(subagent_cost(path, children), 4), failed=len(failed) + len(stopped))
+                cost_sub=round(sum(cost_of(k) for k in kids), 4), failed=len(failed) + len(stopped),
+                launches=sum(1 for x in ev if x["kind"] == "call" and x["name"] == "Agent"),
+                followups=sum(1 for x in ev if x["kind"] == "call" and str(x["name"]).endswith("__t3_thread_send")),
+                stops=stops, blocks=blocks, bypasses=bypasses, **question_counts(entries), **user_counts(ev))
 
 
 def iso_week(start):
@@ -647,7 +836,7 @@ def has_agent_call(entries):
                for e in entries)
 
 
-def scope(root, cutoff, exclude=()):
+def scope(root, cutoff, exclude=(), skip=()):
     """Main sessions started at or after cutoff that launched a subagent, and counts of what was left out."""
     paths, skipped = [], dict(old=0, subagent_or_fork=0, no_subagent=0, excluded=0, unreadable=0)
     for p in session_files(root):
@@ -662,7 +851,7 @@ def scope(root, cutoff, exclude=()):
             continue
         if start < cutoff:
             skipped["old"] += 1
-        elif h.get("parentSession"):
+        elif h.get("parentSession") or p in skip:
             skipped["subagent_or_fork"] += 1
         elif any(str(h.get("id", "")).startswith(x) for x in exclude):
             skipped["excluded"] += 1
@@ -778,10 +967,10 @@ def mean(vals):
     return sum(vals) / len(vals) if vals else None
 
 
-def measure_row(label, rs):
+def measure_row(label, rs, cols=MEASURES):
     cells = [label, str(len(rs))]
-    for key, _, is_money in MEASURES:
-        m = mean([r["measures"][key] for r in rs])
+    for key, _, is_money in cols:
+        m = mean([r["measures"].get(key) for r in rs])
         cells.append("-" if m is None else money(m) if is_money else f"{m:.2f}")
     return "| " + " | ".join(cells) + " |"
 
@@ -854,20 +1043,31 @@ def build_report(results, rubric, scope_lines):
                             "start that touched `AGENTS.md` or `docs/`. Weeks are ISO weeks of the session start in UTC.",
                             "Corrections the user asked for is a heuristic without a hand check. It counts a user message",
                             "after a worker report that a resume of that worker follows, or a new worker named a correction.",
-                            "Subagent cost sums the subagent session files, found by the `parentSession` of their header.", ""]
-    head = "| {} | Sessions | " + " | ".join(label for _, label, _ in MEASURES) + " |"
-    sep = "|---|---|" + "---|" * len(MEASURES)
+                            "Subagent cost sums the subagent session files, found by the `parentSession` of their header",
+                            "or, for a child thread of the T3 Code IDE, by the delegation that has its task text or title.",
+                            "A launch is an `Agent` call or a T3 delegation. A guard block counts the session and its subagents.",
+                            "The second table of each pair holds estimates from patterns in the text, per session:",
+                            "a reply ending in a question, an avoidable one, a publish go question, a repeated user request,",
+                            "a recap opening, a handoff request and a bypass of the read ban. Read the entries before you act.",
+                            "A user stop is a reply cut off by the user. A bypass is a read that the read ban or the bash guard blocked,",
+                            "followed within 3 calls no guard blocked by a successful bash command that reads a file of the",
+                            "same name. After the read ban, a read tool call counts too. Edits and launches are none.", ""]
     order = []
     for r in sorted(results, key=lambda r: r["start"]):
         if r["rules"] not in order:
             order.append(r["rules"])
-    lines += ["### Per rules version", "", head.format("Rules version"), sep]
-    for v in order:
-        lines.append(measure_row(f"`{v}`" if v else "none", [r for r in results if r["rules"] == v]))
-    lines += ["", "### Per week", "", head.format("Week"), sep]
-    for w in sorted({r["week"] for r in results}):
-        lines.append(measure_row(w, [r for r in results if r["week"] == w]))
-    lines.append(measure_row("All sessions", results))
+    outs = tuple((k, label, False) for k, label in OUTCOMES)
+    groups = (("Rules version", "Per rules version", [(f"`{v}`" if v else "none", [r for r in results if r["rules"] == v]) for v in order]),
+              ("Week", "Per week", [(w, [r for r in results if r["week"] == w]) for w in sorted({r["week"] for r in results})]))
+    for first, title, rows in groups:
+        for suffix, cols in (("", MEASURES), (", estimates", outs)):
+            lines += [f"### {title}{suffix}", "", f"| {first} | Sessions | " + " | ".join(c[1] for c in cols) + " |",
+                      "|---|---|" + "---|" * len(cols)]
+            lines += [measure_row(label, rs, cols) for label, rs in rows]
+            if first == "Week":
+                lines.append(measure_row("All sessions", results, cols))
+            lines.append("")
+    lines.pop()
 
     lines += ["", "## Script rules", "",
               "Pass rate is yes over yes plus no. A heuristic check reads patterns in the session, an exact one reads a field.",
@@ -939,7 +1139,8 @@ def main(argv):
     ap.add_argument("--exclude", action="append", default=[])
     args = ap.parse_args(argv)
     rubric = load_rubric()
-    children = child_index(args.sessions)
+    t3 = t3_children(args.sessions)
+    children = child_index(args.sessions, t3)
 
     if args.session:
         print(json.dumps(grade_session(args.session, children), indent=1, ensure_ascii=False))
@@ -969,7 +1170,7 @@ def main(argv):
     else:
         now = datetime.datetime.now(datetime.timezone.utc)
         cutoff = (now - datetime.timedelta(days=args.days)).replace(hour=0, minute=0, second=0, microsecond=0)
-    paths, skipped = scope(args.sessions, cutoff, args.exclude)
+    paths, skipped = scope(args.sessions, cutoff, args.exclude, set(t3[0]) | set(t3[1]))
     versions = rules_commits(args.rules_repo)
     results = []
     for p in paths:
@@ -977,10 +1178,13 @@ def main(argv):
         r["rules"] = rules_version(r["start"], versions)
         results.append(r)
     merged, unused = merge_answers(results, judged)
+    linked = sum(1 for c in t3[0] if (header(c) or {}).get("timestamp", "") >= f"{cutoff:%Y-%m-%d}")
+    unlinked = sum(1 for c in t3[1] if (header(c) or {}).get("timestamp", "") >= f"{cutoff:%Y-%m-%d}")
     scope_lines = [f"Scope: main sessions under `{args.sessions}` started on or after {cutoff:%Y-%m-%d} UTC that launched",
                    f"a subagent. Graded: {len(results)}. Left out: {skipped['subagent_or_fork']} subagent or fork sessions,",
                    f"{skipped['no_subagent']} sessions with no subagent, {skipped['excluded']} excluded, "
                    f"{skipped['unreadable']} unreadable.",
+                   f"T3 child threads: {linked} linked, {unlinked} unlinked, of those started in the period.",
                    f"Judged answers merged: {merged}" + (f". Sessions out of scope in the answers: {', '.join(unused)}."
                                                          if unused else ".")]
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)

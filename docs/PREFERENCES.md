@@ -33,17 +33,19 @@ The user opens each page in a browser of his own, outside any host application.
 
 ### Delivery
 
+The user reads each page on his own, so it arrives checked and ready to reload.
+
 - Preview content in one plain HTML file with its styles and scripts inside, never in an artifact or a host's visual.
 - The code is short and minimal. A page of changing content is served locally and reloads when a source changes.
 - The page keeps each choice of the user in local storage and restores it on reload.
-- Check the page at desktop width and at 390 px, in both themes, with no sideways scroll. Then give its address.
+- Check the page in a headless preview at desktop width and at 390 px, in both themes, with no sideways scroll. Then give its address.
 - After a change, never open the browser. The user reloads the address.
 
 ### Structure
 
 A reader follows a page faster when its shape follows the argument, whatever its style.
 
-- The page title states the conclusion. Sections go from the least to the most detail.
+- The page title states the conclusion, or the open question on a proposal page. Sections go from the least to the most detail.
 - Each section carries a plain title and one main diagram. Its text explains only what the diagram does not show.
 - The content and each dialog stay centred at any width, with equal margins on both sides.
 - Each concept is named by what it does, never by an internal name.
@@ -56,7 +58,7 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - An animation, gradient, border, shadow or blur shows a state or a hierarchy. Otherwise it stays out.
 - Shading inside a drawing, and the animation of a scene, belong to the drawing and fall outside that limit.
 - An article suits reading about code or a technical topic, and an explainer suits a product situation or a user story.
-- An article reads like print: one column on a plain background, with a visual only where the text needs it.
+- An article reads like print: one column on a plain background.
 - A dashboard or a report follows the article's plain surfaces. An interface mockup follows the colours and layout of the product it shows.
 - A decision page gathers the settled product decisions of one subject. A proposal page holds one decision still open.
 - A decision page or a proposal page keeps the article's plain surfaces.

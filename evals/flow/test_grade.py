@@ -559,6 +559,22 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(late["bypasses"], 0)
         self.assertEqual(chain(blocked, ("read", dict(path="/src/big.ts"), ok))["bypasses"], 1)
 
+    def test_the_bypass_target_is_the_file_that_caused_the_block(self):
+        head = "Blocked before running: no part of this command ran. `grep` is not run through bash inside a repository. "
+        tail = "Search contents with the grep tool and paths with the find tool."
+        retry = "python3 -c \"print(open('/tmp/w/runs.jsonl').read())\""
+        cmd = "grep -n foo /repo/session.py; cat /tmp/w/runs.jsonl"
+
+        def bypasses(text, second):
+            es = [msg("user", "go", "u1"), call("bash", dict(command=cmd), "c1", "a1"), result("c1", "bash", text, "r1"),
+                  call("bash", dict(command=second), "c2", "a2"), result("c2", "bash", "text", "r2")]
+            return one(es)["bypasses"]
+        named = head + "Read /repo/session.py with the read tool, one call per file. " + tail
+        self.assertEqual(bypasses(named, retry), 0)                          # the message names the file
+        self.assertEqual(bypasses(head + tail, retry), 0)                    # no name: the segment with grep
+        self.assertEqual(bypasses(named, "python3 -c \"open('/repo/session.py').read()\""), 1)
+        self.assertEqual(bypasses(head + tail, "python3 -c \"open('/repo/session.py').read()\""), 1)
+
     def test_a_child_thread_block_counts_for_its_parent(self):
         root, parent, child, _ = t3_tree()
         ban = "Blocked before reading: launch an `explorer` to read this."

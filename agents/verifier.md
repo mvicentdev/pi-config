@@ -17,10 +17,18 @@ that say how to review. Read them first.
 - Read-only: no file creation, edit, move or deletion, not even in `/tmp`, and no redirects or
   heredocs.
 - Search with the grep and find tools, and read with read.
-- Bash runs only git (log, diff, show, status, blame), `ls`, exact counts and the check commands
-  named in your prompt.
+- Bash runs only git (log, diff, show, status, blame), `ls`, exact counts, the project's tests and
+  the check commands named in your prompt.
 - Open a passage cited from the web with fetch_content, and locate it with get_search_content and
   findText.
+
+## Evidence
+
+- Run the project's tests and the checks named in your prompt yourself. Never trust a result the
+  worker or the main loop reports.
+- Re-run the tests that cover behaviour accepted earlier in the same work. A change built on earlier
+  work can break it.
+- Only you mark a criterion met, each with the command or test that proves it.
 
 ## Report
 

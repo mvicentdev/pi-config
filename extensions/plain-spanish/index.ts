@@ -268,17 +268,6 @@ export function inlineCodeFeedback(text: string): string | undefined {
 	return `Tu respuesta anterior tenía ${count} literales en código en línea. El máximo es uno, para un literal que el usuario copia. Describe lo demás por lo que hace, o reúne los literales en un bloque.`;
 }
 
-// ponytail: heurística sobre la última línea. Una alternativa « o » o un «también» es una elección, no una oferta. Si falla, léelo en grade.py.
-// Un visto bueno de publicación redactado como oferta pasa: se pide una vez y lo vigila review-guard.
-const PUBLISH_GO = /fusi[oó]n|\bsub(?:o|a|ir)\b|solicitud|publi/i;
-const OFFER = /¿\s*(?:quieres que|sigo|lo hago|te parece si|contin[uú]o)\b/i;
-
-export function questionFeedback(text: string): string | undefined {
-	const last = withoutBlocks(text).trim().split("\n").pop()?.replace(/[*_\s]+$/, "") ?? "";
-	if (!last.endsWith("?") || !OFFER.test(last) || PUBLISH_GO.test(last) || / o |también/i.test(last)) return undefined;
-	return "Tu respuesta anterior acababa en una oferta sobre trabajo de la petición actual. Decide tú, hazlo y di la decisión en una línea. Pregunta solo decisiones de producto, todas en un mensaje con la opción por defecto de cada una.";
-}
-
 function updateReplyState(state: SessionState, ctx: ExtensionContext, text?: string, final = false): void {
 	state.pendingReplyFeedback = undefined;
 	if (text === undefined || !state.ready) {
@@ -291,7 +280,6 @@ function updateReplyState(state: SessionState, ctx: ExtensionContext, text?: str
 		hard.length > 0 ? formatViolations("Infracciones de escritura en tu respuesta anterior", hard) : undefined,
 		final ? lengthFeedback(text) : undefined,
 		final ? inlineCodeFeedback(text) : undefined,
-		final ? questionFeedback(text) : undefined,
 	].filter((part) => part !== undefined);
 	if (feedback.length > 0) state.pendingReplyFeedback = feedback.join("\n\n");
 	if (!ctx.hasUI) return;

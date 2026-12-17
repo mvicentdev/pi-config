@@ -13,7 +13,6 @@ import plainSpanish, {
 	MAX_REPLY_PROSE_WORDS,
 	proseWordCount,
 	type SessionState,
-	questionFeedback,
 } from "./index.ts";
 
 const LONG = "This sentence is far too long because it keeps adding one more word after another word until it holds many more than the twenty five words that the rule allows.";
@@ -315,36 +314,6 @@ test("la respuesta con una infracción de escritura la devuelve con su arreglo",
 		result.messages[0].content,
 		"Infracciones de escritura en tu respuesta anterior:\n- línea 1, columna 4 [semicolon]: No uses punto y coma. Cambia el punto y coma por un punto y escribe dos frases.",
 	);
-});
-
-const GO = "Cambios listos.\n\n**¿Lo subo a la rama padre, sin solicitud de fusión?**";
-const OFFER = "Hecho el cambio.\n\n¿Quieres que añada las pruebas?";
-const PRODUCT = "**¿Se borran también los pedidos pagados?** Por defecto solo los borradores.";
-
-test("una oferta sobre trabajo de la petición se avisa, en cada forma habitual", () => {
-	for (const ask of ["¿Quieres que", "¿Sigo", "¿Lo hago", "¿Te parece si", "¿Continúo"])
-		assert.match(questionFeedback(`Listo.\n\n**${ask} con lo demás?**`) ?? "", /oferta/, ask);
-});
-
-test("el primer visto bueno de publicación y una pregunta de producto con su opción pasan", () => {
-	assert.equal(questionFeedback(GO), undefined);
-	assert.equal(questionFeedback(PRODUCT), undefined);
-	assert.equal(questionFeedback("Una respuesta sin pregunta."), undefined);
-});
-
-test("una pregunta con alternativa o con «también» pasa", () => {
-	for (const q of [
-		"¿Quieres que se detenga o que decida el agente?",
-		"¿Quieres que te avise también cuando termine?",
-		"¿Quieres que sume también las del equipo?",
-	])
-		assert.equal(questionFeedback(`Listo.\n\n**${q}**`), undefined, q);
-});
-
-test("una oferta en la respuesta final deja el aviso para el turno siguiente", async () => {
-	const { handlers, ctx } = await startSession(await scratchDir());
-	await handlers.turn_end({ message: { role: "assistant", content: [{ type: "text", text: OFFER }] } }, ctx);
-	assert.match((await handlers.context({ messages: [] }, ctx)).messages[0].content, /oferta/);
 });
 
 test("el comando ase muestra el estado, valida el argumento y se apaga y enciende", async () => {

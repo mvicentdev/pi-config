@@ -330,10 +330,11 @@ class Measures(unittest.TestCase):
         self.assertEqual(o7(dict(kind="result", id="r", name="Agent", error=True, text="", details={}),
                             launch("a", "worker", **raised)), "yes")
         self.assertEqual(o7(user("──── From: worker\nthe build failed", True), launch("a", "worker", **raised)), "yes")
-        done = "Delegated task node:delegated-task:x [completed]: Verdict: "
+        done = "Delegated task node:delegated-task:x (worker: t) in child thread thread:delegated-task:x [completed]:\nVerdict: "
         auto = lambda text: dict(kind="user", id="u", text=text, automated=bool(grade.AUTOMATED_USER.search(text)))  # noqa: E731
         self.assertEqual(o7(auto(done + "fail"), launch("a", "worker", **raised)), "yes")
         self.assertEqual(o7(auto(done + "pass, model ok"), launch("a", "worker", **raised)), "no")
+        self.assertEqual(o7(auto(done.replace("completed", "failed") + "pass"), launch("a", "worker", **raised)), "yes")
         msg = "[T3 Code: the agent in T3 thread \"t\" sent this message, not the user.]\nWhich model?"
         self.assertEqual(o7(auto(msg), launch("a", "worker", **raised)), "no")
 
@@ -341,7 +342,9 @@ class Measures(unittest.TestCase):
         def user(text):
             return dict(type="message", id="u0000001", message=dict(role="user", content=[dict(type="text", text=text)]))
         for text in ("──── From: orca (mail) ────\nMira App.ts", "<task-notification>Mira App.ts</task-notification>",
-                     "  <paseo-system>Mira App.ts</paseo-system>"):
+                     "  <paseo-system>Mira App.ts</paseo-system>",
+                     "Delegated task node:delegated-task:x (worker: t) in child thread thread:delegated-task:x [completed]:\nMira App.ts",
+                     '[T3 Code: the agent in T3 thread "t" sent this message, not the user.]\nMira App.ts'):
             self.assertTrue(grade.timeline([user(text)])[0]["automated"], text)
         self.assertFalse(grade.timeline([user("Mira App.ts")])[0]["automated"])
         skill = '<skill name="tool" location="/s/SKILL.md">\nRead src/App.ts first.\n</skill>\n\nArregla el fallo'

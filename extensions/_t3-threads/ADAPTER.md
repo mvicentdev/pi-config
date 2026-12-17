@@ -4,7 +4,7 @@ The main conversation holds only the main loop. Each subagent works in its own t
 
 - Launch every role with `delegate_task` and the title `<role>: <task>`. The roles are `explorer`, `researcher`, `verifier` and `worker`.
   The task is its brief. Each thread runs with the model and thinking of its role and applies the tools of its role.
-  Pass `target` only when the user asks for a model or thinking, or for a raise after a failure
+  Pass `target` only when the user asks for a model or thinking, or to raise after a failure
   or for the final review before publishing. The caller's `target` overrides the configured table.
 - A subagent's end wakes the main loop with its result. A question ends a subagent's turn.
   Answer it, or send a correction to the same thread, with `t3_thread_send`.

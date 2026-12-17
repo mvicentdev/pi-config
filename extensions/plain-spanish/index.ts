@@ -84,8 +84,6 @@ export interface SessionState {
 	ready: boolean;
 	error?: string;
 	pendingReplyFeedback?: string;
-	/** La última respuesta final pidió el visto bueno de publicación y aún no hubo trabajo desde entonces. */
-	goAsked?: boolean;
 	readonly pendingWarnings: Map<string, string>;
 }
 
@@ -270,25 +268,15 @@ export function inlineCodeFeedback(text: string): string | undefined {
 	return `Tu respuesta anterior tenía ${count} literales en código en línea. El máximo es uno, para un literal que el usuario copia. Describe lo demás por lo que hace, o reúne los literales en un bloque.`;
 }
 
-// ponytail: heurística sobre la última línea. Un visto bueno redactado como oferta pasa por visto bueno. Si falla, léelo en grade.py.
+// ponytail: heurística sobre la última línea. Una alternativa « o » o un «también» es una elección, no una oferta. Si falla, léelo en grade.py.
+// Un visto bueno de publicación redactado como oferta pasa: se pide una vez y lo vigila review-guard.
 const PUBLISH_GO = /fusi[oó]n|\bsub(?:o|a|ir)\b|solicitud|publi/i;
 const OFFER = /¿\s*(?:quieres que|sigo|lo hago|te parece si|contin[uú]o)\b/i;
 
-export const asksPublishGo = (text: string): boolean => {
+export function questionFeedback(text: string): string | undefined {
 	const last = withoutBlocks(text).trim().split("\n").pop()?.replace(/[*_\s]+$/, "") ?? "";
-	return last.endsWith("?") && PUBLISH_GO.test(last);
-};
-
-export function questionFeedback(text: string, goAsked: boolean): string | undefined {
-	const last = withoutBlocks(text).trim().split("\n").pop()?.replace(/[*_\s]+$/, "") ?? "";
-	if (!last.endsWith("?")) return undefined;
-	if (asksPublishGo(text))
-		return goAsked
-			? "Tu respuesta anterior volvía a pedir el visto bueno de publicación sin que el usuario lo respondiera. Pídelo una sola vez, tras la revisión. Hasta que responda, no lo repitas."
-			: undefined;
-	if (OFFER.test(last))
-		return "Tu respuesta anterior acababa en una oferta sobre trabajo de la petición actual. Decide tú, hazlo y di la decisión en una línea. Pregunta solo decisiones de producto, todas en un mensaje con la opción por defecto de cada una.";
-	return undefined;
+	if (!last.endsWith("?") || !OFFER.test(last) || PUBLISH_GO.test(last) || / o |también/i.test(last)) return undefined;
+	return "Tu respuesta anterior acababa en una oferta sobre trabajo de la petición actual. Decide tú, hazlo y di la decisión en una línea. Pregunta solo decisiones de producto, todas en un mensaje con la opción por defecto de cada una.";
 }
 
 function updateReplyState(state: SessionState, ctx: ExtensionContext, text?: string, final = false): void {
@@ -303,9 +291,8 @@ function updateReplyState(state: SessionState, ctx: ExtensionContext, text?: str
 		hard.length > 0 ? formatViolations("Infracciones de escritura en tu respuesta anterior", hard) : undefined,
 		final ? lengthFeedback(text) : undefined,
 		final ? inlineCodeFeedback(text) : undefined,
-		final ? questionFeedback(text, state.goAsked === true) : undefined,
+		final ? questionFeedback(text) : undefined,
 	].filter((part) => part !== undefined);
-	if (final && asksPublishGo(text)) state.goAsked = true;
 	if (feedback.length > 0) state.pendingReplyFeedback = feedback.join("\n\n");
 	if (!ctx.hasUI) return;
 	const soft = report.summary.total - report.summary.hard;
@@ -377,8 +364,6 @@ export default function plainSpanish(pi: ExtensionAPI) {
 	pi.on("turn_end", (event, ctx) => {
 		if (!state.enabled || event.message.role !== "assistant") return;
 		const textBlocks = event.message.content.filter((block) => block.type === "text");
-		// Un trabajo entre dos peticiones hace legítima la segunda. Leer no cuenta.
-		if (event.message.content.some((block) => block.type === "toolCall" && !["read", "grep", "find", "ls"].includes(block.name))) state.goAsked = false;
 		if (textBlocks.length === 0) return;
 		// El tope de palabras solo mide la respuesta que cierra el turno. El texto junto a una herramienta es narración.
 		const final = !event.message.content.some((block) => block.type === "toolCall");

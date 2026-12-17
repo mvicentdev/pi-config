@@ -318,38 +318,27 @@ test("la respuesta con una infracción de escritura la devuelve con su arreglo",
 });
 
 const GO = "Cambios listos.\n\n**¿Lo subo a la rama padre, sin solicitud de fusión?**";
-const OFFER = "Hecho el cambio.\n\n¿Quieres que añada también las pruebas?";
+const OFFER = "Hecho el cambio.\n\n¿Quieres que añada las pruebas?";
 const PRODUCT = "**¿Se borran también los pedidos pagados?** Por defecto solo los borradores.";
 
 test("una oferta sobre trabajo de la petición se avisa, en cada forma habitual", () => {
 	for (const ask of ["¿Quieres que", "¿Sigo", "¿Lo hago", "¿Te parece si", "¿Continúo"])
-		assert.match(questionFeedback(`Listo.\n\n**${ask} con lo demás?**`, false) ?? "", /oferta/, ask);
+		assert.match(questionFeedback(`Listo.\n\n**${ask} con lo demás?**`) ?? "", /oferta/, ask);
 });
 
 test("el primer visto bueno de publicación y una pregunta de producto con su opción pasan", () => {
-	assert.equal(questionFeedback(GO, false), undefined);
-	assert.equal(questionFeedback(PRODUCT, false), undefined);
-	assert.equal(questionFeedback("Una respuesta sin pregunta.", true), undefined);
+	assert.equal(questionFeedback(GO), undefined);
+	assert.equal(questionFeedback(PRODUCT), undefined);
+	assert.equal(questionFeedback("Una respuesta sin pregunta."), undefined);
 });
 
-test("repetir el visto bueno de publicación sin respuesta se avisa", () => {
-	assert.match(questionFeedback(GO, true) ?? "", /una sola vez/);
-});
-
-test("la segunda petición de visto bueno seguida de ninguna obra se avisa, y tras un cambio pasa", async () => {
-	const { handlers, ctx } = await startSession(await scratchDir());
-	const reply = (text: string, ...calls: object[]) =>
-		handlers.turn_end({ message: { role: "assistant", content: [{ type: "text", text }, ...calls] } }, ctx);
-	await reply(GO);
-	assert.equal(await handlers.context({ messages: [] }, ctx), undefined);
-	await reply(GO);
-	assert.match((await handlers.context({ messages: [] }, ctx)).messages[0].content, /una sola vez/);
-	await reply("Corrijo.", { type: "toolCall", name: "edit" });
-	await reply(GO);
-	assert.equal(await handlers.context({ messages: [] }, ctx), undefined);
-	await reply("Miro.", { type: "toolCall", name: "read" });
-	await reply(GO);
-	assert.match((await handlers.context({ messages: [] }, ctx)).messages[0].content, /una sola vez/);
+test("una pregunta con alternativa o con «también» pasa", () => {
+	for (const q of [
+		"¿Quieres que se detenga o que decida el agente?",
+		"¿Quieres que te avise también cuando termine?",
+		"¿Quieres que sume también las del equipo?",
+	])
+		assert.equal(questionFeedback(`Listo.\n\n**${q}**`), undefined, q);
 });
 
 test("una oferta en la respuesta final deja el aviso para el turno siguiente", async () => {

@@ -75,8 +75,9 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - Literata sets headings and DM Sans sets text. Geist Mono sets labels, figures, code and literal values.
 - Fonts load from Google Fonts with a system fallback, the only outside request a page makes.
 - A code sample shows syntax highlighting as in a code editor, in both themes. Spans inside the page colour it, with no library.
-- Icons come from one set with one stroke weight, and each one adds meaning. Emojis stay out of headings and controls.
-- Light and dark themes both work. Each text colour reaches a 4.5 to 1 contrast, and motion respects reduced motion.
+- Icons come from one set with one stroke weight. They mark each control the user acts on, or clarify a state.
+- Emojis stay out of headings and controls.
+- A toggle switches between light and dark themes, starting from the system theme. Each text colour reaches a 4.5 to 1 contrast, and motion respects reduced motion.
 
 ### Visuals
 

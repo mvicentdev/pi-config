@@ -86,7 +86,10 @@ src/Campaign/Domain/Campaign.php
 
 ### Question
 
-- A message asks one question. Your recommendation and its reason follow in one sentence.
+- Several open decisions go in one message. It lists each with the option you would take by default.
+- One bold line names the concrete case of each decision. Your recommendation and its reason follow in one sentence.
+- Never offer permission for work inside the current request. Decide it and say so in one line.
+- Ask the publish go once, after review passes. Until the user answers, later messages do not ask it again.
 - Then you wait.
 
 <example>

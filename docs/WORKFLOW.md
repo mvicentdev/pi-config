@@ -101,7 +101,7 @@ The user answers for what is published.
   until a user message follows the last change.
 - Ask for the go in the form the `feedback-reminder` extension sets. The destination is the parent
   branch, unless the user names another.
-- Ask only once each criterion has its evidence or is a manual check.
+- Ask once, after each criterion has evidence or is a manual check. Ask no more until the user answers.
 - After the go, merge the branch into the destination and push it, unless the user keeps it local.
   The project's merge request skill does it when the project has one.
 - A correction the user asks for resumes the same worker. Check runs again, and Review covers the fix.

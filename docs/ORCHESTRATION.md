@@ -9,11 +9,13 @@ subagent exists to protect it: it does one bounded task in its own context and h
 
 - A role is a label, never a specialist. It sets only what a subagent may touch and the form of its
   report.
-- The behaviour of a subagent comes from the skills and documents its prompt or its definition names.
+- The behaviour of a subagent comes from the skills and documents its prompt or its definition
+  names.
 - The main loop keeps the plan, every decision, the synthesis and the conversation with the user.
 - It relays each claim of a report with its scope: what was checked and how. A conclusion wider
   than that scope reaches the user as unverified.
-- A `worker` may edit, and builds every change to code and its tests. The main loop writes none of it.
+- A `worker` may edit, and builds every change to code and its tests. The main loop writes none
+  of it.
 - `explorer` reads the code and the earlier work, and `researcher` reads what lives outside them.
 - The `advisor` tool weighs a decision before a plan commits to it. A `verifier` reviews a written
   change or a claim.

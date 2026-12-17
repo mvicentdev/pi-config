@@ -329,6 +329,23 @@ test("el estado rehecho repite los despertares de T3 Code como el estado vivo", 
 	assert.equal(rebuild([...worker, user(wake("verifier: revisar", "Verdict: pass"), 6)]).unreviewed(), true);
 });
 
+test("el estado rehecho no aprueba un cambio del mismo mensaje que lanza el verifier", () => {
+	const user = (text: string, timestamp: number) => ({ type: "message", message: { role: "user", content: [{ type: "text", text }], timestamp } });
+	const batch = {
+		type: "message",
+		message: {
+			role: "assistant", timestamp: 1,
+			content: [
+				{ type: "toolCall", id: "e1", name: "edit", arguments: { path: "a.md" } },
+				{ type: "toolCall", id: "d1", name: "mcp__t3-code__delegate_task", arguments: { title: "verifier: revisar", task: "x" } },
+			],
+		},
+	};
+	const wake = "Delegated task t1 (verifier: revisar) in child thread thread:delegated-task:abc [completed]:\nVerdict: pass";
+	const state = rebuild([batch, result("e1", "edit", 3), result("d1", "mcp__t3-code__delegate_task", 4), user(wake, 6)]);
+	assert.equal(state.unreviewed(), true);
+});
+
 test("el aviso del visto bueno pide preguntar al usuario en dos frases en inglés", () => {
 	assert.match(GO_REASON, /^Blocked before publishing:/);
 	assert.match(GO_REASON, /user/);

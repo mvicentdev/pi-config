@@ -11,6 +11,11 @@ const stripLiterals = (command: string) =>
 		.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, " $3")
 		.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
 
+// Los tramos de una orden compuesta, sin el texto de cadenas ni heredocs. Cada uno puede ser una tubería.
+export const commandSegments = (command: string) => stripLiterals(command).split(/&&|\|\||;|&|\n|\$\(|`/);
+// Las palabras de una orden simple, sin prefijos de entorno (`VAR=x`) ni palabras clave de shell.
+export const commandWords = (simple: string) => simple.trim().split(/\s+/).filter((word) => !/^\w+=/.test(word) && !KEYWORDS.has(word));
+
 // Un `cat` que redirige a un fichero escribe sin imprimir. /dev/stdout y `>(…)` sí imprimen.
 const isFile = (target: string | undefined) => !!target && !/^[&>(]/.test(target) && !target.startsWith("/dev/");
 const writesToFile = (words: readonly string[]) =>
@@ -95,11 +100,11 @@ export function fileCommand(
 	cwd: string = process.cwd(),
 	inRepo: (path: string) => boolean = insideRepository,
 ): { name: string; directory: string | null; paths: string[] } | null {
-	for (const segment of stripLiterals(command).split(/&&|\|\||;|&|\n|\$\(|`/)) {
+	for (const segment of commandSegments(command)) {
 		const pipeline = segment.split("|");
 		const last = pipeline.at(-1)?.trim().split(/\s+/)[0];
 		if (pipeline.length > 1 && last === "wc") continue;
-		const words = pipeline[0].trim().split(/\s+/).filter((word) => !/^\w+=/.test(word) && !KEYWORDS.has(word));
+		const words = commandWords(pipeline[0]);
 		const name = words[0]?.replace(/^.*\//, "");
 		if (name === "cat" && pipeline.length === 1 && writesToFile(words)) continue;
 		if (name === "cd") cwd = changeDirectory(cwd, words.slice(1));

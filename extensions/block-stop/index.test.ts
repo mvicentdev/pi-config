@@ -10,6 +10,7 @@ function session() {
 	const messages: any[] = [];
 	let n = 0;
 	return {
+		newTurn: () => handlers.get("before_agent_start")!({}),
 		call(toolName: string, args: unknown, blocked: boolean) {
 			const toolCallId = `c${n++}`;
 			handlers.get("tool_execution_start")!({ toolCallId, toolName, args });
@@ -51,4 +52,16 @@ test("tres llamadas de la misma herramienta con otra entrada no lo llevan", () =
 	s.call("read", { path: "a" }, false);
 	s.call("read", { path: "b" }, false);
 	assert.doesNotMatch(s.text(s.call("read", { path: "c" }, false)), STOP);
+});
+
+test("un mensaje nuevo del usuario reinicia las cuentas", () => {
+	const s = session();
+	s.call("bash", { command: "cat a" }, true);
+	s.call("bash", { command: "cat b" }, true);
+	s.newTurn();
+	assert.doesNotMatch(s.text(s.call("bash", { command: "cat c" }, true)), STOP);
+	s.call("read", { path: "a" }, false);
+	s.call("read", { path: "a" }, false);
+	s.newTurn();
+	assert.doesNotMatch(s.text(s.call("read", { path: "a" }, false)), STOP);
 });

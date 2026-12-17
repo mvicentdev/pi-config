@@ -16,6 +16,11 @@ export default function blockStop(pi: ExtensionAPI) {
 	let repeats = 0;
 	let last: string | undefined;
 
+	// Cada mensaje del usuario abre una cuenta nueva: dos bloqueos de un turno y uno del siguiente no son tres seguidos.
+	pi.on("before_agent_start", () => {
+		blocks = repeats = 0;
+		last = undefined;
+	});
 	pi.on("tool_execution_start", (event) => {
 		// Una llamada de otra herramienta (parentToolCallId) no sale en la conversación.
 		if (!("parentToolCallId" in event)) started.set(event.toolCallId, JSON.stringify([event.toolName, event.args]));

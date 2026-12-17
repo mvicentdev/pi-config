@@ -6,8 +6,14 @@ import { runInChildSessionContext } from "../../vendor/pi-subagents/src/child-co
 import cacheRetention from "./index.ts";
 
 const original = process.env.PI_CACHE_RETENTION;
-beforeEach(() => delete process.env.PI_CACHE_RETENTION);
+const originalThread = process.env.T3CODE_THREAD_ID;
+beforeEach(() => {
+	delete process.env.PI_CACHE_RETENTION;
+	delete process.env.T3CODE_THREAD_ID;
+});
 afterEach(() => {
+	if (originalThread === undefined) delete process.env.T3CODE_THREAD_ID;
+	else process.env.T3CODE_THREAD_ID = originalThread;
 	if (original === undefined) delete process.env.PI_CACHE_RETENTION;
 	else process.env.PI_CACHE_RETENTION = original;
 });
@@ -43,6 +49,13 @@ test("subagente: la petición a Anthropic sale sin ttl (5 minutos)", async () =>
 	const out = await runInChildSessionContext(async () => request(long(), anthropic));
 	assert.deepEqual(out, short());
 	assert.equal(out.system[0].cache_control.type, "ephemeral");
+});
+
+test("hilo hijo de T3 Code: la petición sale sin ttl, y el hilo padre conserva 1h", () => {
+	process.env.T3CODE_THREAD_ID = "thread:delegated-task:x";
+	assert.deepEqual(request(long(), anthropic), short());
+	process.env.T3CODE_THREAD_ID = "thread:main";
+	assert.deepEqual(request(long(), anthropic), long());
 });
 
 test("subagente anidado y tras esperas asíncronas: sin ttl", async () => {

@@ -36,7 +36,7 @@ RULE_DOCS = ("AGENTS.md", "docs/WORKFLOW.md", "docs/ORCHESTRATION.md", "docs/PLA
 TAGS = ("hook", "script", "judge", "unmeasured")
 # The rules this script answers, with how it answers each. Exact reads a field. Heuristic matches patterns.
 SCRIPT_RULES = {"A14": "heuristic", "A15": "heuristic", "W1": "heuristic", "W28": "heuristic",
-                "O7": "exact", "O9": "heuristic", "O19": "heuristic"}
+                "O7": "heuristic", "O9": "heuristic", "O19": "heuristic"}
 MIN_SESSIONS = 20      # below this, a rules version names no retirement candidate
 RELATION = 0.3         # |Pearson r| from which a rule's answers count as related to an outcome measure
 QUOTE_WORDS = 20
@@ -197,6 +197,16 @@ def text_of(content):
     return "\n".join(c.get("text", "") for c in content or [] if isinstance(c, dict) and c.get("type") == "text")
 
 
+def t3_launch(name):
+    """A T3 Code launch: the tool is `<server>__delegate_task`, and its title starts with `<role>:`."""
+    return isinstance(name, str) and name.endswith("__delegate_task")
+
+
+def t3_role(title):
+    m = re.match(r"\s*(explorer|researcher|verifier|worker)\s*:", title if isinstance(title, str) else "", re.I)
+    return m.group(1).lower() if m else None
+
+
 def short_id(e):
     return (e.get("id") or "")[:8]
 
@@ -231,21 +241,27 @@ def timeline(entries):
                     continue
                 a = b.get("arguments") if isinstance(b.get("arguments"), dict) else {}
                 typ = None
-                if b.get("name") == "Agent":
+                if t3_launch(b.get("name")):
+                    typ = t3_role(a.get("title"))
+                elif b.get("name") == "Agent":
                     typ = a.get("subagent_type")
                     if a.get("resume"):
                         typ = agent_type.get(a["resume"], typ)
-                rec = dict(kind="call", id=eid, name=b.get("name"), args=a, type=typ)
+                rec = dict(kind="call", id=eid, name="Agent" if t3_launch(b.get("name")) else b.get("name"), args=a, type=typ)
+                if t3_launch(b.get("name")) and a.get("target"):
+                    rec["target"] = a["target"]
                 calls[b.get("id")] = rec
                 ev.append(rec)
         elif role == "toolResult":
             txt = text_of(m.get("content"))
             call = calls.get(m.get("toolCallId"), {})
             d = m.get("details") if isinstance(m.get("details"), dict) else {}
-            r = dict(kind="result", id=eid, name=m.get("toolName"), error=bool(m.get("isError")), text=txt, details=d)
+            launch = t3_launch(m.get("toolName"))
+            r = dict(kind="result", id=eid, name="Agent" if launch else m.get("toolName"), error=bool(m.get("isError")), text=txt, details=d)
             call["result"] = r
             ev.append(r)
-            if m.get("toolName") == "Agent":
+            # A T3 thread reports later, as a user message, so its result is no report.
+            if m.get("toolName") == "Agent" and not launch:
                 if d.get("agentId") and (d.get("subagentType") or call.get("type")):
                     agent_type[d["agentId"]] = d.get("subagentType") or call.get("type")
                 mm = re.search(r"Agent ID: (\S+)\s*\|?\s*Type: (\w+)", txt)
@@ -453,16 +469,19 @@ def script_answers(ev, cwd=None):
     out["O19"] = ans("no" if gathering else "yes", [x["id"] for x in gathering],
                      f"lookups outside the allowed set: {len(gathering)}")
 
-    # O7: no model and no thinking argument on any launch.
+    # O7: a launch that passes a model, thinking or target is a signal, not a verdict. A raise after a failure or
+    # for the final review is allowed, so the values go in the note for the reader to judge.
     if not agents:
         out["O7"] = ans("n.a.")
     else:
-        bad = [x["id"] for x in agents if x["args"].get("model") or x["args"].get("thinking")]
-        out["O7"] = ans("no" if bad else "yes", bad)
+        passed = [(x["id"], {k: v for k, v in (("model", x["args"].get("model")), ("thinking", x["args"].get("thinking")),
+                                               ("target", x.get("target"))) if v}) for x in agents]
+        bad = [(i, v) for i, v in passed if v]
+        out["O7"] = ans("no" if bad else "yes", [i for i, _ in bad], "; ".join(f"{i} {json.dumps(v)}" for i, v in bad))
 
-    # O9: the main loop created each worktree, never isolation: worktree.
+    # O9: each worker has its own worktree, never isolation: worktree. A T3 launch carries its text in task.
     iso = [x["id"] for x in agents if x["args"].get("isolation") == "worktree"]
-    by_prompt = [x["id"] for x in new_agents if PROMPT_WORKTREE_CREATE.search(x["args"].get("prompt", "") or "")]
+    by_prompt = [x["id"] for x in new_agents if PROMPT_WORKTREE_CREATE.search(x["args"].get("prompt") or x["args"].get("task") or "")]
     created = [x["id"] for x in calls if x["name"] == "bash"
                and WORKTREE_CREATE.search(x["args"].get("command", "") or "")]
     if iso or by_prompt:
@@ -604,7 +623,7 @@ def rules_version(start, versions):
 
 def has_agent_call(entries):
     return any(e.get("type") == "message" and (e.get("message") or {}).get("role") == "assistant"
-               and any(isinstance(b, dict) and b.get("type") == "toolCall" and b.get("name") == "Agent"
+               and any(isinstance(b, dict) and b.get("type") == "toolCall" and (b.get("name") == "Agent" or t3_launch(b.get("name")))
                        for b in (e["message"].get("content") or []))
                for e in entries)
 
@@ -631,7 +650,7 @@ def scope(root, cutoff, exclude=()):
         else:
             with open(p, errors="replace") as fh:
                 raw = fh.read()
-            if not re.search(r'"name":\s*"Agent"', raw) or not has_agent_call(load(p)):
+            if not re.search(r'"name":\s*"(Agent|[^"]*__delegate_task)"', raw) or not has_agent_call(load(p)):
                 skipped["no_subagent"] += 1
             else:
                 paths.append(p)

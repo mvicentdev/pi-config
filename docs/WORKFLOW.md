@@ -9,11 +9,11 @@ A change built on a wrong reading of the request wastes the user's review.
 
 - Open the notes file, `notes.md`, in `.agents/artifacts/<work>/` when the project ignores that
   directory, or in `/tmp/<work>/` otherwise.
-- Write there the route, the outcome the user will see and the checks that will prove it.
+- Write there the triage, the outcome the user will see and the checks that will prove it.
 - A direct change goes to Plan. When the user vetoes it, stop, keep what is built and ask.
 - A direct change that uncovers a product decision moves to Specify.
 
-Done when the notes file holds the route, the outcome and each check.
+Done when the notes file holds the triage, the outcome and each check.
 
 ## 2. Specify
 
@@ -30,10 +30,10 @@ Two workers that share a file undo each other's work, so each one gets its own w
 - Size the design first.
 - One `worker` takes the work by default. Up to five take tasks that share no file and no contract.
 - Tasks that depend on one another go to one worker, resumed for each next task.
-- Create one worktree per worker, on a branch forked from the parent branch, where the task started.
-- Use the repository's own worktree command and branch rules when it ships them.
-- Otherwise the `worktrunk` skill creates them, shares their dependencies, tethers their processes
-  and prunes them. Run each of its `wt` commands as `git wt`, because `wt` alone is another program.
+- Each worker works in its own worktree and branch, forked from the parent branch, where the task
+  started. A branch the host creates at launch is recorded in the register after the launch.
+- Otherwise use the repository's own worktree command and branch rules when it ships them, else the
+  `worktrunk` skill, which creates them. Run its `wt` commands as `git wt`: `wt` is another program.
 - Without rules, the branch is `<conventional-commit-type>/<concept>-<operation>` in kebab-case.
 - Before a parallel launch, write to the notes file the names, interfaces and form the workers share.
 - Open the register, `register.md`, beside the notes file: one line per thing the flow creates.

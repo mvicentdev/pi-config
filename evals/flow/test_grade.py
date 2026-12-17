@@ -116,16 +116,15 @@ class Rubric(unittest.TestCase):
         self.assertEqual({e["id"] for e in grade.load_rubric() if e["tag"] == "script"}, set(grade.SCRIPT_RULES))
 
     def test_each_script_method_is_labelled_truthfully(self):
-        # Only O7 reads a field. Every other script answer rests on patterns, so it is heuristic.
-        self.assertEqual({i for i, m in grade.SCRIPT_RULES.items() if m == "exact"}, {"O7"})
-        self.assertEqual(set(grade.SCRIPT_RULES.values()), {"exact", "heuristic"})
+        # O7 passes values to the reader as evidence, so every script answer rests on patterns and is heuristic.
+        self.assertEqual(set(grade.SCRIPT_RULES.values()), {"heuristic"})
 
     def test_script_questions_measure_their_own_rule_line(self):
         r = rubric()
         self.assertIn("criterion by criterion", r["W27"]["question"])
         self.assertIn("parent branch", r["W27"]["question"])
-        self.assertIn("a file the user named", r["O19"]["question"])
-        self.assertIn("agent rules and skills, `.agents/` outside `artifacts/`", r["O19"]["question"])
+        self.assertIn("the files the user named", r["O19"]["question"])
+        self.assertIn("only what steers the work: rules, notes", r["O19"]["question"])
         self.assertIn("context-gathering lookup", r["A15"]["question"])
         self.assertNotIn("O5", r)
 
@@ -281,6 +280,39 @@ class Measures(unittest.TestCase):
               dict(kind="call", id="c1", name="read", args=dict(path="src/App.ts"), type=None)]
         self.assertEqual(grade.script_answers(ev, "/work/proj")["O19"]["answer"], "no")
         self.assertEqual(self.lookups(("read", dict(path="src/App.ts")), user="Mira MyApp.ts")["O19"]["answer"], "no")
+
+    def test_t3_delegate_task_counts_as_a_launch_with_its_role_and_target(self):
+        target = dict(providerInstanceId="codex", options=dict(effort="high"))
+
+        def launch(name, args):
+            return dict(type="message", id="a0000001", message=dict(role="assistant", content=[
+                dict(type="toolCall", id="tc1", name=name, arguments=args)]))
+        entries = [launch("t3__delegate_task", dict(title="Worker: fix add", task="x", target=target)),
+                   launch("t3__delegate_task", dict(title="explorer: map", task="y")),
+                   launch("read", dict(path="a"))]
+        calls = [x for x in grade.timeline(entries) if x["kind"] == "call"]
+        self.assertEqual([(x["name"], x["type"]) for x in calls], [("Agent", "worker"), ("Agent", "explorer"), ("read", None)])
+        self.assertEqual(calls[0]["target"], target)
+        self.assertNotIn("target", calls[1])
+        folder = os.path.join(tempfile.mkdtemp(), "--work-proj--")
+        os.mkdir(folder)
+        path = os.path.join(folder, "2026-11-20T10-00-00-000Z_s.jsonl")
+        put(path, "\n".join(json.dumps(e) for e in [dict(type="session", id="s1", timestamp="2026-11-20T10:00:00.000Z"), *entries]))
+        paths, skipped = grade.scope(os.path.dirname(folder), grade.parse_ts("2026-01-01"))
+        self.assertEqual((paths, skipped["no_subagent"]), ([path], 0))
+
+    def test_o7_and_o9_see_a_t3_launch(self):
+        def t3(task, **extra):
+            return dict(kind="call", id="t1", name="Agent", type="worker", args=dict(title="worker: x", task=task, **extra))
+        ans = grade.script_answers([t3("Create a worktree for it")], "/work/proj")
+        self.assertEqual(ans["O9"]["answer"], "no")
+        target = dict(options=dict(effort="high"))
+        ev = [t3("build", target=target)]
+        ev[0]["target"] = target
+        o7 = grade.script_answers(ev, "/work/proj")["O7"]
+        self.assertEqual((o7["answer"], o7["entries"]), ("no", ["t1"]))
+        self.assertIn('"effort": "high"', o7["note"])
+        self.assertEqual(grade.script_answers([t3("build")], "/work/proj")["O7"]["answer"], "yes")
 
     def test_o19_reads_the_user_message_like_the_guard(self):
         def user(text):

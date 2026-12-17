@@ -24,13 +24,16 @@ the evidence supports.
 - Grep the repository for a thing's English code name before you say the code lacks it.
 - Have an independent reviewer check, in a fresh context, a verdict that is costly to reverse.
 
-## Route
+## Triage
 
-A wrong guess about the product costs the user more than a question. Classify each request first.
+A wrong guess about the product costs the user more than a question. Classify each request first,
+because the class picks its flow.
 
-- A **question** gets its answer and nothing else.
-- A **direct change** has one reasonable behaviour. Announce it in one line the user can veto, and start.
-- A **change with open product decisions** admits several reasonable behaviours. Specify it with the user.
+- A **question** gets its answer and nothing else. It goes through no flow.
+- A **direct change** has one reasonable behaviour. Announce it in one line the user can veto, and go to
+  planning.
+- A **change with open product decisions** admits several reasonable behaviours. Specify it with the
+  user first, then plan it.
 - A new feature, money, permissions, stored data or a new dependency usually holds an open decision.
 
 ## Documents

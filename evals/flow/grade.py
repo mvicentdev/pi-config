@@ -645,8 +645,8 @@ HANDOFF_ASK = re.compile(r"resumen t[eé]cnico|HANDOFF|nueva sesi[oó]n|nueva ta
 # What each guard answers when it blocks a call, as the start of the tool result.
 GUARD_BLOCK = re.compile(r"^(?:Blocked before (?:publishing|reading|launching|writing|running)|Blocked: this "
                          r"|Las reglas de escritura (?:bloquean|no pueden revisar))")
-READ_BAN = re.compile(r"^Blocked before reading: launch an `explorer`|^Blocked before running: no part of this command ran\. `")
-FILE_NAME = re.compile(r"[\w\-]+\.\w{1,5}\b")
+READ_BAN = re.compile(r"^Blocked before reading: launch an `explorer`")
+BASH_BAN = re.compile(r"^Blocked before running: no part of this command ran\. `")
 
 
 def tool_calls(m):
@@ -691,26 +691,64 @@ def user_counts(ev):
                 handoffs=sum(1 for t in users if len(t) <= 600 and HANDOFF_ASK.search(t)))
 
 
+READ_TOOLS = {"read", "grep", "find", "ls"}
+READ_VERB = {"cat", "sed", "head", "tail", "grep", "rg", "awk", "nl", "less", "jq"}
+SCRIPT_VERB = {"python", "python3", "perl", "node"}
+LOOKAHEAD = 3   # non-blocked calls after a blocked read in which a read of the same file counts as a bypass
+
+
+def file_names(call):
+    """The file names a call mentions: the last part of each word of its arguments that ends in an extension."""
+    words = re.findall(r"[^\s\"'|;&<>()=,\[\]{}]+", json.dumps(call.get("arguments") or {}, ensure_ascii=False))
+    return {w.rsplit("/", 1)[-1] for w in words if re.search(r"\.\w{1,5}$", w.rsplit("/", 1)[-1])}
+
+
+def reads_file(call, names=None):
+    """A read tool call, or a bash command that reads. With names, it must read one of them.
+
+    A bash command reads when a segment starts with cat, sed, head, tail, grep, rg, awk, nl, less or jq and holds the
+    name, or when it runs python, perl or node and holds the name anywhere. A write by sed -i or a redirect is no read.
+    """
+    if call.get("name") in READ_TOOLS:
+        return names is None or bool(names & file_names(call))
+    cmd = (call.get("arguments") or {}).get("command") or ""
+    if call.get("name") != "bash" or re.search(r"\bsed\s+-i|\btee\b|>>?\s*[^\s&]", cmd):
+        return False
+    for seg in re.split(r"&&|\|\||[;|\n]", cmd):
+        words = seg.split()
+        words = words[words[0] == "cd" and 2:] if words else words
+        verb = words[0].rsplit("/", 1)[-1] if words else ""
+        if verb in SCRIPT_VERB and (names is None or any(n in cmd for n in names)):
+            return True
+        if verb in READ_VERB and (names is None or any(n in seg for n in names)):
+            return True
+    return False
+
+
 def guard_counts(entries):
-    """Guard blocks, and blocks of the read ban whose next call reads a file of the blocked call another way."""
+    """Guard blocks, and bypasses of the read ban.
+
+    A bypass is a call the read ban or the bash guard blocked, that is a read (read, grep, find, ls or a bash read),
+    followed within the next 3 calls that no guard blocked by a call that succeeded and reads a file of the same
+    name. That call is a bash command that reads and does not write. After the read ban it may be the read tool too,
+    which the bash guard asks for. Edits, writes, launches and follow-ups are no bypass.
+    """
     msgs = [e["message"] for e in entries if e.get("type") == "message"]
-    blocked, bypassed = 0, 0
-    for i, m in enumerate(msgs):
-        if m.get("role") != "toolResult":
+    results = {m.get("toolCallId"): m for m in msgs if m.get("role") == "toolResult"}
+    calls = [b for m in msgs if m.get("role") == "assistant" for b in tool_calls(m)]
+    texts = [text_of((results.get(c.get("id")) or {}).get("content")) for c in calls]
+    is_blocked = [bool(GUARD_BLOCK.match(t)) for t in texts]
+    blocked, bypassed = sum(is_blocked), 0
+    for i, c in enumerate(calls):
+        ban = READ_BAN.match(texts[i]) or BASH_BAN.match(texts[i])
+        if not ban or not reads_file(c):
             continue
-        txt = text_of(m.get("content"))
-        if not GUARD_BLOCK.match(txt):
-            continue
-        blocked += 1
-        if not READ_BAN.match(txt):
-            continue
-        blk = next((b for x in msgs[:i] if x.get("role") == "assistant" for b in tool_calls(x)
-                    if b.get("id") == m.get("toolCallId")), None)
-        nxt = next((tool_calls(x) for x in msgs[i + 1:] if x.get("role") == "assistant"), None)
-        if blk and nxt:
-            names = set(FILE_NAME.findall(json.dumps(blk.get("arguments") or {})))
-            if names & set(FILE_NAME.findall(json.dumps(nxt[0].get("arguments") or {}))) and nxt[0].get("name") != "Agent":
-                bypassed += 1
+        names = file_names(c)
+        tools = ("read", "bash") if READ_BAN.match(texts[i]) else ("bash",)
+        later = [n for n in range(i + 1, len(calls)) if not is_blocked[n]][:LOOKAHEAD]
+        bypassed += bool(names) and any(
+            calls[n].get("name") in tools and reads_file(calls[n], names)
+            and calls[n].get("id") in results and not results[calls[n]["id"]].get("isError") for n in later)
     return blocked, bypassed
 
 
@@ -1011,8 +1049,9 @@ def build_report(results, rubric, scope_lines):
                             "The second table of each pair holds estimates from patterns in the text, per session:",
                             "a reply ending in a question, an avoidable one, a publish go question, a repeated user request,",
                             "a recap opening, a handoff request and a bypass of the read ban. Read the entries before you act.",
-                            "A user stop is a reply cut off by the user. A bypass is a read blocked by the read ban, then",
-                            "followed by a call that reads a file of the same name another way.", ""]
+                            "A user stop is a reply cut off by the user. A bypass is a read that the read ban or the bash guard blocked,",
+                            "followed within 3 calls no guard blocked by a successful bash command that reads a file of the",
+                            "same name. After the read ban, a read tool call counts too. Edits and launches are none.", ""]
     order = []
     for r in sorted(results, key=lambda r: r["start"]):
         if r["rules"] not in order:

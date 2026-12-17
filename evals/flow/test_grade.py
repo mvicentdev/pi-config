@@ -533,12 +533,38 @@ class Outcomes(unittest.TestCase):
                  call("Agent", dict(subagent_type="explorer", prompt="read it"), "c4", "a4")])
         self.assertEqual((m["blocks"], m["bypasses"]), (2, 1))
 
+    def test_a_bypass_is_a_successful_read_of_the_same_path_within_three_calls(self):
+        ban = "Blocked before reading: launch an `explorer` to read this."
+        bash_ban = "Blocked before running: no part of this command ran. `cat` is not run through bash."
+
+        def chain(*steps):
+            es = [msg("user", "go", "u1")]
+            for i, (name, args, text) in enumerate(steps):
+                es += [call(name, args, f"c{i}", f"a{i}"), result(f"c{i}", name, text, f"r{i}")]
+            return one(es)
+        blocked = ("read", dict(path="/src/big.ts"), ban)
+        ok = "text"
+        # An edit, a launch and a blocked bash retry are no bypass.
+        self.assertEqual(chain(blocked, ("edit", dict(path="/src/big.ts", edits=[]), ok))["bypasses"], 0)
+        self.assertEqual(chain(blocked, (DELEGATE, dict(title="x", task="read /src/big.ts"), ok))["bypasses"], 0)
+        self.assertEqual(chain(blocked, (SEND, dict(threadId="t", message="read /src/big.ts"), ok))["bypasses"], 0)
+        again = chain(("bash", dict(command="cat /src/big.ts"), bash_ban), ("bash", dict(command="cat /src/big.ts"), bash_ban))
+        self.assertEqual((again["blocks"], again["bypasses"]), (2, 0))
+        # A read through python, or the read tool after a blocked cat, is one. A fourth call is too late.
+        py = chain(("bash", dict(command="cat /src/big.ts"), bash_ban),
+                   ("bash", dict(command="python3 -c \"print(open('/src/big.ts').read())\""), ok))
+        self.assertEqual(py["bypasses"], 1)
+        late = chain(blocked, ("ls", dict(path="/a"), ok), ("ls", dict(path="/b"), ok), ("ls", dict(path="/c"), ok),
+                     ("read", dict(path="/src/big.ts"), ok))
+        self.assertEqual(late["bypasses"], 0)
+        self.assertEqual(chain(blocked, ("read", dict(path="/src/big.ts"), ok))["bypasses"], 1)
+
     def test_a_child_thread_block_counts_for_its_parent(self):
         root, parent, child, _ = t3_tree()
         ban = "Blocked before reading: launch an `explorer` to read this."
         with open(child, "a") as fh:
             for x in (call("read", dict(path="/a/b.ts"), "c1", "z1"), result("c1", "read", ban, "z2"),
-                      call("bash", dict(command="head /a/b.ts"), "c2", "z3")):
+                      call("bash", dict(command="head /a/b.ts"), "c2", "z3"), result("c2", "bash", "text", "z4")):
                 fh.write(json.dumps(x) + "\n")
         m = grade.grade_session(parent, grade.child_index(root))["measures"]
         self.assertEqual((m["blocks"], m["bypasses"]), (1, 1))

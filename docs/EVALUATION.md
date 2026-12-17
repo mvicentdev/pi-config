@@ -16,7 +16,7 @@ A rule costs context in every session. So it stays only while it changes what th
   requests. It estimates user stops, guard blocks and read ban bypasses.
 - Child threads count as subagents. The report links each one to the session that launched it, so
   their cost and guard blocks reach the parent. It also counts the child threads it could not link.
-- The estimates come from patterns in the text. Read the cited entries before you change a rule.
+- The estimates come from patterns in the text. Check a session by hand before you change a rule.
 
 ## Rubric
 

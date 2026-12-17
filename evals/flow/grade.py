@@ -697,10 +697,28 @@ SCRIPT_VERB = {"python", "python3", "perl", "node"}
 LOOKAHEAD = 3   # non-blocked calls after a blocked read in which a read of the same file counts as a bypass
 
 
-def file_names(call):
-    """The file names a call mentions: the last part of each word of its arguments that ends in an extension."""
-    words = re.findall(r"[^\s\"'|;&<>()=,\[\]{}]+", json.dumps(call.get("arguments") or {}, ensure_ascii=False))
+def names_in(text):
+    """The file names in a text: the last part of each word that ends in an extension."""
+    words = re.findall(r"[^\s\"'|;&<>()=,\[\]{}]+", text)
     return {w.rsplit("/", 1)[-1] for w in words if re.search(r"\.\w{1,5}$", w.rsplit("/", 1)[-1])}
+
+
+def file_names(call):
+    return names_in(json.dumps(call.get("arguments") or {}, ensure_ascii=False))
+
+
+def blocked_names(call, text):
+    """The file that caused a block. The bash guard names it in `Read X with the read tool`. Without it, a bash
+    command gives the segments that start with the blocked verb, and any other call gives its own files."""
+    named = re.search(r"Read (.+?) with the read tool", text)
+    if named:
+        return names_in(named.group(1).replace(",", " "))
+    verb = re.search(r"`([\w-]+)`", text)
+    cmd = (call.get("arguments") or {}).get("command") or ""
+    if call.get("name") == "bash" and verb:
+        return set().union(*(names_in(seg) for seg in re.split(r"&&|\|\||[;|\n]", cmd)
+                             if seg.split()[:1] == [verb.group(1)] or seg.split()[1:2] == [verb.group(1)]), set())
+    return file_names(call)
 
 
 def reads_file(call, names=None):
@@ -743,7 +761,7 @@ def guard_counts(entries):
         ban = READ_BAN.match(texts[i]) or BASH_BAN.match(texts[i])
         if not ban or not reads_file(c):
             continue
-        names = file_names(c)
+        names = blocked_names(c, texts[i])
         tools = ("read", "bash") if READ_BAN.match(texts[i]) else ("bash",)
         later = [n for n in range(i + 1, len(calls)) if not is_blocked[n]][:LOOKAHEAD]
         bypassed += bool(names) and any(
@@ -1048,7 +1066,7 @@ def build_report(results, rubric, scope_lines):
                             "A launch is an `Agent` call or a T3 delegation. A guard block counts the session and its subagents.",
                             "The second table of each pair holds estimates from patterns in the text, per session:",
                             "a reply ending in a question, an avoidable one, a publish go question, a repeated user request,",
-                            "a recap opening, a handoff request and a bypass of the read ban. Read the entries before you act.",
+                            "a recap opening, a handoff request and a bypass of the read ban. Check a session by hand before you act.",
                             "A user stop is a reply cut off by the user. A bypass is a read that the read ban or the bash guard blocked,",
                             "followed within 3 calls no guard blocked by a successful bash command that reads a file of the",
                             "same name. After the read ban, a read tool call counts too. Edits and launches are none.", ""]

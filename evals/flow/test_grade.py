@@ -314,6 +314,23 @@ class Measures(unittest.TestCase):
         self.assertIn('"effort": "high"', o7["note"])
         self.assertEqual(grade.script_answers([t3("build")], "/work/proj")["O7"]["answer"], "yes")
 
+    def test_o7_allows_a_raise_the_user_asked_for_after_a_failure_or_for_the_final_review(self):
+        def launch(i, role, **args):
+            return dict(kind="call", id=i, name="Agent", type=role, args=dict(args))
+
+        def o7(*ev):
+            return grade.script_answers(list(ev), "/work/proj")["O7"]["answer"]
+        raised = dict(model="opus")
+        user = lambda text, automated=False: dict(kind="user", id="u", text=text, automated=automated)  # noqa: E731
+        self.assertEqual(o7(launch("a", "worker")), "yes")
+        self.assertEqual(o7(launch("a", "worker", **raised)), "no")
+        self.assertEqual(o7(user("fix it"), launch("a", "worker", **raised)), "no")
+        self.assertEqual(o7(launch("a", "verifier", **raised)), "yes")
+        self.assertEqual(o7(user("use the opus model"), launch("a", "worker", **raised)), "yes")
+        self.assertEqual(o7(dict(kind="result", id="r", name="Agent", error=True, text="", details={}),
+                            launch("a", "worker", **raised)), "yes")
+        self.assertEqual(o7(user("──── From: worker\nthe build failed", True), launch("a", "worker", **raised)), "yes")
+
     def test_o19_reads_the_user_message_like_the_guard(self):
         def user(text):
             return dict(type="message", id="u0000001", message=dict(role="user", content=[dict(type="text", text=text)]))

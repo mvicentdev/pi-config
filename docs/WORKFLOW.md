@@ -32,8 +32,8 @@ Two workers that share a file undo each other's work, so each one gets its own w
 - Tasks that depend on one another go to one worker, resumed for each next task.
 - Each worker works in its own worktree and branch, forked from the parent branch, where the task
   started. A branch the host creates at launch is recorded in the register after the launch.
-- Otherwise use the repository's own worktree command and branch rules when it ships them, else the
-  `worktrunk` skill, which creates them. Run its `wt` commands as `git wt`: `wt` is another program.
+- When the host creates no worktree, use the repository's worktree command and branch rules when it ships them,
+  else the `worktrunk` skill, which creates them. Run its `wt` commands as `git wt`: `wt` is another program.
 - Without rules, the branch is `<conventional-commit-type>/<concept>-<operation>` in kebab-case.
 - Before a parallel launch, write to the notes file the names, interfaces and form the workers share.
 - Open the register, `register.md`, beside the notes file: one line per thing the flow creates.

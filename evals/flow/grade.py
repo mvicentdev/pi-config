@@ -186,6 +186,9 @@ def subagent_cost(path, children, seen=None):
 # ---------------------------------------------------------------- timeline
 
 # Same messages as extensions/shared/injected.ts: Orca mail, task notifications and Paseo agent messages.
+FAILED_STATUS = ("stopped", "error", "aborted", "failed")
+FAILURE_WORD = re.compile(r"\b(?:failed|error|stopped|aborted)\b", re.I)
+RAISE_ASK = re.compile(r"\b(?:model|thinking|effort|opus|sonnet|haiku)\b", re.I)
 AUTOMATED_USER = re.compile(r"^\s*(?:──── From: |<task-notification>|<paseo-system\b)")
 # Skill bodies that inline-skills prepends to the user message, stripped as main-loop-guard does.
 SKILL_BLOCK = re.compile(r"<skill\s[^>]*>[\s\S]*?</skill>\s*")
@@ -261,7 +264,7 @@ def timeline(entries):
             call["result"] = r
             ev.append(r)
             # A T3 thread reports later, as a user message, so its result is no report.
-            if m.get("toolName") == "Agent" and not launch:
+            if m.get("toolName") == "Agent":
                 if d.get("agentId") and (d.get("subagentType") or call.get("type")):
                     agent_type[d["agentId"]] = d.get("subagentType") or call.get("type")
                 mm = re.search(r"Agent ID: (\S+)\s*\|?\s*Type: (\w+)", txt)
@@ -469,14 +472,25 @@ def script_answers(ev, cwd=None):
     out["O19"] = ans("no" if gathering else "yes", [x["id"] for x in gathering],
                      f"lookups outside the allowed set: {len(gathering)}")
 
-    # O7: a launch that passes a model, thinking or target is a signal, not a verdict. A raise after a failure or
-    # for the final review is allowed, so the values go in the note for the reader to judge.
+    # O7: a launch that passes a model, thinking or target is a signal, not a verdict. A raise is allowed when the user
+    # asks, after a failure, or for the final review (the verifier), so those pass and the values go in the note.
+    # ponytail: the user ask is any non-automated message naming a model, thinking or effort. Judge the rest by reading.
     if not agents:
         out["O7"] = ans("n.a.")
     else:
-        passed = [(x["id"], {k: v for k, v in (("model", x["args"].get("model")), ("thinking", x["args"].get("thinking")),
-                                               ("target", x.get("target"))) if v}) for x in agents]
-        bad = [(i, v) for i, v in passed if v]
+        bad, failure, asked = [], False, False
+        for x in ev:
+            if x["kind"] == "user":
+                asked = asked or (not x["automated"] and bool(RAISE_ASK.search(x["text"])))
+                failure = failure or (x["automated"] and bool(FAILURE_WORD.search(x["text"])))
+            elif x["kind"] in ("result", "status", "report") and (x.get("error") or x.get("status") in FAILED_STATUS
+                                                                  or (x.get("details") or {}).get("status") in FAILED_STATUS):
+                failure = True
+            elif x["kind"] == "call" and x["name"] == "Agent":
+                v = {k: v for k, v in (("model", x["args"].get("model")), ("thinking", x["args"].get("thinking")),
+                                       ("target", x.get("target"))) if v}
+                if v and not (x["type"] == "verifier" or failure or asked):
+                    bad.append((x["id"], v))
         out["O7"] = ans("no" if bad else "yes", [i for i, _ in bad], "; ".join(f"{i} {json.dumps(v)}" for i, v in bad))
 
     # O9: each worker has its own worktree, never isolation: worktree. A T3 launch carries its text in task.

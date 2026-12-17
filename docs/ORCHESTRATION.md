@@ -35,8 +35,9 @@ Each file the main loop reads stays in its context for the rest of the conversat
 The user follows every launch, in the main conversation or in its thread.
 
 - The `main-loop-guard` extension runs each `Agent` call in the foreground.
-- The configuration sets the model and thinking of each role. Raise a model or thinking only after
-  a failure, or for the final review before publishing.
+  It holds each launch until this document is read.
+- The configuration sets the model and thinking of each role. Raise a model or thinking only when the user asks,
+  after a failure, or for the final review before publishing.
 - One subagent takes one question or one change. Launch the independent ones together in one message.
 - Each worker works in its own worktree and branch. Launch it with `cwd` set to its worktree when
   the main loop created it.

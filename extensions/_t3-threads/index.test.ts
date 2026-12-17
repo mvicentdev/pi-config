@@ -74,6 +74,17 @@ test("padre: añade ADAPTER.md al prompt sin perder el texto de las demás exten
 	assert.match(ADAPTER, /t3_thread_send/);
 });
 
+test("ADAPTER.md dice que el lanzamiento es asíncrono y quién crea el worktree, como el código", () => {
+	assert.match(ADAPTER, /`delegate_task`[^.]*async/);
+	assert.match(ADAPTER, /foreground/);
+	assert.match(ADAPTER, /`Agent`[^.]*blocked/);
+	assert.match(ADAPTER, /T3 creates the worker's worktree[^.]*`isolation: worktree`/);
+	assert.match(ADAPTER, /only when\s+the conversation's project is the repository being changed/);
+	assert.match(ADAPTER, /another folder, the main loop creates the worktree[^.]*before the launch/);
+	assert.match(ADAPTER, /`isolation: shared`[^.]*absolute path/);
+	assert.match(ADAPTER, /other roles share/i);
+});
+
 test("padre: bloquea el Agent nativo de cualquier rol, también al reanudarlo", () => {
 	const { call } = load(PARENT, agentResult("e1", "explorer"), agentResult("w1", "worker"));
 	for (const role of ["explorer", "researcher", "verifier", "Verifier", "worker"])

@@ -322,9 +322,22 @@ test("el prompt anuncia al bucle principal lo que el guard rechaza y qué hacer 
 	assert.equal(find, `${FIND_LINE}. The main loop's find refuses code: launch an \`explorer\`.`);
 	// La regla de pi-subagents mandaba usar read, grep y find directo con el destino conocido. Ya no lo manda.
 	assert.doesNotMatch(announced(), /Otherwise use direct tools|when the target is already known|Explore\)/);
-	assert.match(rule, /^- For code or research, spawn Agent with subagent_type `explorer` or `researcher`\./);
+	assert.match(rule, /^- For code or research, launch an `explorer` or `researcher` subagent\./);
 	assert.match(rule, /Use direct tools \(read, grep, find\) only where the read tool line allows\./);
 	for (const agent of ["explorer", "researcher"]) assert.ok(readdirSync(join(ROOT, "agents")).includes(`${agent}.md`), agent);
+});
+
+// Bajo T3 Code el Agent nativo se bloquea: el aviso no nombra ninguna herramienta, y ADAPTER.md dice cuál usar.
+test("bajo T3 Code el aviso del bucle principal no nombra una herramienta bloqueada", () => {
+	process.env.T3CODE_THREAD_ID = "thread:main";
+	try {
+		const result = announced();
+		const added = result.split("\n").filter((line, index) => line !== PI_PROMPT.split("\n")[index]).join("\n");
+		assert.doesNotMatch(added, /\bAgent\b/);
+		assert.match(added, /launch an `explorer` or `researcher` subagent/);
+	} finally {
+		delete process.env.T3CODE_THREAD_ID;
+	}
 });
 
 // Las líneas que se reescriben son las que arman pi-subagents y pi-fff. Si cambian, el aviso dejaría de salir sin que nada falle.
@@ -450,7 +463,7 @@ test("con bash-guard en cualquier orden de carga, el prompt lleva todas las lín
 		`${READ_LINE}. The main loop's read`,
 		`${GREP_LINE}. The main loop's grep refuses code`,
 		`${FIND_LINE}. The main loop's find refuses code`,
-		"- For code or research, spawn Agent",
+		"- For code or research, launch an `explorer`",
 		"- bash: Execute bash commands (git, builds, tests, scripts). Bash refuses",
 	];
 	for (const start of starts) assert.equal(lines.filter((line) => line.startsWith(start)).length, 1, start);

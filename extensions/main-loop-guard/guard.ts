@@ -275,8 +275,9 @@ const SEARCH_SNIPPETS = { grep: "- grep: Grep contents", find: "- find: Find fil
 // pi-subagents manda usar read, grep y find directo cuando el destino se conoce. En el bucle principal el guard lo rechaza.
 const DIRECT_RULE =
 	"- For broad codebase exploration or research, spawn Agent with an appropriate subagent_type (e.g. Explore). Otherwise use direct tools (read, grep, find) when the target is already known.";
+// Sin nombrar la herramienta: bajo T3 Code el Agent nativo se bloquea y ADAPTER.md dice cómo lanzar.
 const GUARDED_RULE =
-	"- For code or research, spawn Agent with subagent_type `explorer` or `researcher`. Use direct tools (read, grep, find) only where the read tool line allows.";
+	"- For code or research, launch an `explorer` or `researcher` subagent. Use direct tools (read, grep, find) only where the read tool line allows.";
 
 function listed(items: string[]): string {
 	return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;

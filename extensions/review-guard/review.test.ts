@@ -329,6 +329,16 @@ test("el estado rehecho repite los despertares de T3 Code como el estado vivo", 
 	assert.equal(rebuild([...worker, user(wake("verifier: revisar", "Verdict: pass"), 6)]).unreviewed(), true);
 });
 
+test("el estado rehecho no aprueba un despertar de verifier fallido ni con Verdict: fail", () => {
+	const user = (text: string, timestamp: number) => ({ type: "message", message: { role: "user", content: [{ type: "text", text }], timestamp } });
+	const wake = (status: string, summary: string) => `Delegated task t1 (verifier: revisar) in child thread thread:delegated-task:abc [${status}]:\n${summary}`;
+	const edited = [call("e1", "edit", { path: "a.md" }, 1), result("e1", "edit", 2)];
+	const launched = [...edited, call("d1", "mcp__t3-code__delegate_task", { title: "verifier: revisar", task: "x" }, 3), result("d1", "mcp__t3-code__delegate_task", 4)];
+	assert.equal(rebuild([...launched, user(wake("completed", "Verdict: pass"), 6)]).unreviewed(), false);
+	assert.equal(rebuild([...launched, user(wake("failed", "Verdict: pass"), 6)]).unreviewed(), true);
+	assert.equal(rebuild([...launched, user(wake("completed", "Verdict: fail"), 6)]).unreviewed(), true);
+});
+
 test("el estado rehecho no aprueba un cambio del mismo mensaje que lanza el verifier", () => {
 	const user = (text: string, timestamp: number) => ({ type: "message", message: { role: "user", content: [{ type: "text", text }], timestamp } });
 	const batch = {

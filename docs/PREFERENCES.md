@@ -37,6 +37,16 @@ The user opens each page in a browser of his own, outside any host application.
 - The code is short and minimal. A page of changing content is served locally and reloads when a source changes.
 - The page keeps each choice of the user in local storage and restores it on reload.
 - Check the page at desktop width and at 390 px, in both themes, with no sideways scroll. Then give its address.
+- After a change, never open the browser. The user reloads the address.
+
+### Structure
+
+A reader follows a page faster when its shape follows the argument, whatever its style.
+
+- The page title states the conclusion. Sections go from the least to the most detail.
+- Each section carries a plain title and one main diagram. Its text explains only what the diagram does not show.
+- The content and each dialog stay centred at any width, with equal margins on both sides.
+- Each concept is named by what it does, never by an internal name.
 
 ### Style
 
@@ -49,7 +59,7 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - An article reads like print: one column on a plain background, with a visual only where the text needs it.
 - A dashboard or a report follows the article's plain surfaces. An interface mockup follows the colours and layout of the product it shows.
 - A decision page gathers the settled product decisions of one subject. A proposal page holds one decision still open.
-- A decision page or a proposal page keeps the article's plain surfaces and Literata.
+- A decision page or a proposal page keeps the article's plain surfaces.
 - Each decision, settled or open, gets its own section and one animated scene.
 - On a decision page, each decision states three to five short decision rules, and the page shows nothing still open.
 - A proposal page carries «Propuesta abierta» above its title and its pending question in a dashed box.
@@ -59,12 +69,11 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - An explainer has depth. A tinted background, raised panels with a soft shadow and a strong accent mark what matters.
 - A raised panel holds one main block, such as a diagram or a code sample, and never holds cards.
 - Violet defaults, diagonal gradients, glow and glass blur stay out.
-- The trendy alternative stays out too: cream paper, mono labels, terracotta or sage.
+- The trendy alternative stays out too: cream paper, terracotta or sage.
 - Spacing, rules and type sizes separate the content. A card holds one repeated item and never sits inside another.
 - The main content takes the largest area. Secondary details stay compact.
-- One text family sets each page, headings included. Decision and proposal pages add DM Sans for decision rules, labels and navigation. Literata sets text read top to bottom, such as an article, a guide or a report.
-- IBM Plex Sans sets dense technical content, such as dashboards or a report led by its tables. DM Sans sets explainers, short pages and interface mockups.
-- Geist Mono sets only code, commands and literal values. Fonts load from Google Fonts with a system fallback, the only outside request a page makes.
+- Literata sets headings and DM Sans sets text. Geist Mono sets labels, figures, code and literal values.
+- Fonts load from Google Fonts with a system fallback, the only outside request a page makes.
 - A code sample shows syntax highlighting as in a code editor, in both themes. Spans inside the page colour it, with no library.
 - Icons come from one set with one stroke weight, and each one adds meaning. Emojis stay out of headings and controls.
 - Light and dark themes both work. Each text colour reaches a 4.5 to 1 contrast, and motion respects reduced motion.
@@ -85,6 +94,8 @@ A visual earns its place when the reader understands faster with it than with th
 - A visual shows only the names, figures and states the facts hold. A missing fact becomes a generic shape.
 - Each figure keeps its qualifier: who measured it, on what and under which conditions.
 - Diagrams are inline SVG, so they never read as code. Each has a title, a description and its full data per mark.
+- A diagram stays clean and animates smoothly when it scrolls into view.
+- Each diagram opens enlarged in a dialog. Esc or a click outside closes it.
 - An animation acts its idea out and holds its final state long enough to read. Reduced motion shows that state still.
 - Each animation is checked at its start, middle and end, because a headless screenshot shows only its first instant.
 - A control with only an icon carries a name. Keyboard focus stays visible.
@@ -93,7 +104,7 @@ A visual earns its place when the reader understands faster with it than with th
 
 The content picks the components, so the layout changes from page to page.
 
-- A heading is a short, plain noun phrase, with no label, number, subtitle or badge around it. The «Propuesta abierta» label of a proposal page is the one exception.
+- A section heading is a short, plain noun phrase, with no label, number, subtitle or badge around it. The «Propuesta abierta» label of a proposal page is the one exception.
 - The text teaches in a neutral register. A guide sets the context before its steps.
 - Each component earns its place through the content it shows. Generic UI patterns stay out.
 - The copy speaks of the reader's task, never of the tools, the stack or the instructions behind the page.

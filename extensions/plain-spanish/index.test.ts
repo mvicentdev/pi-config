@@ -13,6 +13,7 @@ import plainSpanish, {
 	MAX_REPLY_PROSE_WORDS,
 	proseWordCount,
 	type SessionState,
+	questionFeedback,
 } from "./index.ts";
 
 const LONG = "This sentence is far too long because it keeps adding one more word after another word until it holds many more than the twenty five words that the rule allows.";
@@ -314,6 +315,47 @@ test("la respuesta con una infracción de escritura la devuelve con su arreglo",
 		result.messages[0].content,
 		"Infracciones de escritura en tu respuesta anterior:\n- línea 1, columna 4 [semicolon]: No uses punto y coma. Cambia el punto y coma por un punto y escribe dos frases.",
 	);
+});
+
+const GO = "Cambios listos.\n\n**¿Lo subo a la rama padre, sin solicitud de fusión?**";
+const OFFER = "Hecho el cambio.\n\n¿Quieres que añada también las pruebas?";
+const PRODUCT = "**¿Se borran también los pedidos pagados?** Por defecto solo los borradores.";
+
+test("una oferta sobre trabajo de la petición se avisa, en cada forma habitual", () => {
+	for (const ask of ["¿Quieres que", "¿Sigo", "¿Lo hago", "¿Te parece si", "¿Continúo"])
+		assert.match(questionFeedback(`Listo.\n\n**${ask} con lo demás?**`, false) ?? "", /oferta/, ask);
+});
+
+test("el primer visto bueno de publicación y una pregunta de producto con su opción pasan", () => {
+	assert.equal(questionFeedback(GO, false), undefined);
+	assert.equal(questionFeedback(PRODUCT, false), undefined);
+	assert.equal(questionFeedback("Una respuesta sin pregunta.", true), undefined);
+});
+
+test("repetir el visto bueno de publicación sin respuesta se avisa", () => {
+	assert.match(questionFeedback(GO, true) ?? "", /una sola vez/);
+});
+
+test("la segunda petición de visto bueno seguida de ninguna obra se avisa, y tras un cambio pasa", async () => {
+	const { handlers, ctx } = await startSession(await scratchDir());
+	const reply = (text: string, ...calls: object[]) =>
+		handlers.turn_end({ message: { role: "assistant", content: [{ type: "text", text }, ...calls] } }, ctx);
+	await reply(GO);
+	assert.equal(await handlers.context({ messages: [] }, ctx), undefined);
+	await reply(GO);
+	assert.match((await handlers.context({ messages: [] }, ctx)).messages[0].content, /una sola vez/);
+	await reply("Corrijo.", { type: "toolCall", name: "edit" });
+	await reply(GO);
+	assert.equal(await handlers.context({ messages: [] }, ctx), undefined);
+	await reply("Miro.", { type: "toolCall", name: "read" });
+	await reply(GO);
+	assert.match((await handlers.context({ messages: [] }, ctx)).messages[0].content, /una sola vez/);
+});
+
+test("una oferta en la respuesta final deja el aviso para el turno siguiente", async () => {
+	const { handlers, ctx } = await startSession(await scratchDir());
+	await handlers.turn_end({ message: { role: "assistant", content: [{ type: "text", text: OFFER }] } }, ctx);
+	assert.match((await handlers.context({ messages: [] }, ctx)).messages[0].content, /oferta/);
 });
 
 test("el comando ase muestra el estado, valida el argumento y se apaga y enciende", async () => {

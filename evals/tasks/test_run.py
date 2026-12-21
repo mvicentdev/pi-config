@@ -2,6 +2,7 @@
 
 They run no model and use no network.
 """
+import argparse
 import json
 import os
 import shutil
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -819,6 +821,35 @@ class RunOnce(unittest.TestCase):
         self.assertEqual(self.log_of("nm").split(), ["ok", "ok"])
         run.link_modules(top, self.home)
         self.assertEqual(os.path.realpath(link), os.path.realpath(modules))
+
+    def test_a_run_that_raises_still_removes_the_link_from_the_rules_checkout(self):
+        os.makedirs(os.path.join(self.package, "node_modules"))
+        top = self.baseline()
+        link, seen = os.path.join(top, "node_modules"), []
+
+        def boom(*args, **kwargs):
+            seen.append(os.path.islink(link))
+            raise RuntimeError("boom")
+        args = argparse.Namespace(ref=None, rules=top, rules_name="baseline", model=None, pin_model=None,
+                                  subagent_models=None, k=1, timeout=5, task=["fix-with-test"])
+        link_modules = run.link_modules
+        with (mock.patch.object(run, "AGENT_DIR", self.home), mock.patch.object(run, "RUNS", self.root + "/runs"),
+              mock.patch.object(run, "run_once", boom),
+              mock.patch.object(run, "link_modules", lambda path: link_modules(path, self.home))):
+            with self.assertRaises(RuntimeError):
+                run.run_all(args)
+        self.assertEqual(seen, [True])
+        self.assertFalse(os.path.lexists(link))
+
+    def test_a_real_node_modules_in_the_rules_checkout_stays_as_it_was(self):
+        os.makedirs(os.path.join(self.package, "node_modules"))
+        top = self.baseline()
+        mine = os.path.join(top, "node_modules", "dep", "index.js")
+        put(mine, "mine\n")
+        self.cli("--rules", top, "-k", "1")
+        self.assertFalse(os.path.islink(os.path.join(top, "node_modules")))
+        with open(mine) as fh:
+            self.assertEqual(fh.read(), "mine\n")
 
     def test_rules_and_ref_exclude_each_other_and_rules_must_be_a_git_checkout(self):
         for extra in (["--rules", self.root + "/none"], ["--rules", self.root, "--ref", "HEAD"],

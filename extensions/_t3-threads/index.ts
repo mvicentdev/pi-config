@@ -12,6 +12,7 @@ import { BUILTIN_TOOL_NAMES } from "../../vendor/pi-subagents/src/agent-types.ts
 import { parseAgentFrontmatter } from "../../vendor/pi-subagents/src/custom-agents.ts";
 import { detectEnv } from "../../vendor/pi-subagents/src/env.ts";
 import { isRateLimit } from "../../vendor/pi-subagents/src/fallback.ts";
+import { resolveModel } from "../../vendor/pi-subagents/src/model-resolver.ts";
 import { buildAgentPrompt } from "../../vendor/pi-subagents/src/prompts.ts";
 import { preloadSkills } from "../../vendor/pi-subagents/src/skill-loader.ts";
 import type { AgentConfig } from "../../vendor/pi-subagents/src/types.ts";
@@ -82,7 +83,9 @@ export function createT3Threads(env: Record<string, string | undefined> = proces
 			pi.on("input", (event, ctx) => {
 				const wake = parseWake(event.text);
 				const role = wake && threadRole(wake.title);
-				const model = role && ctx.model && fallback(ctx.model.provider, ctx.model.id, role);
+				const found = role && ctx.model && fallback(ctx.model.provider, ctx.model.id, role);
+				// Solo si el modelo tiene credenciales, la misma comprobación que la ruta nativa.
+				const model = found && typeof resolveModel(found, ctx.modelRegistry) !== "string" ? found : undefined;
 				if (!wake || wake.status !== "failed" || !isRateLimit(wake.summary) || !model) return { action: "continue" as const };
 				return { action: "transform" as const, text: `${event.text}\n\nRelaunch once with target.model "${model}" (fallback for ${role}).` };
 			});

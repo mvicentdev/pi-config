@@ -11,11 +11,11 @@ const A = { provider: "anthropic", id: "opus" } as never;
 const B = { provider: "openai-codex", id: "gpt-6-sol" } as never;
 
 // Un `run` que contesta con cada resultado de `outcomes` y apunta el modelo con que lo llamaron.
-function runner(...outcomes: { status: string; error?: string; result?: string }[]) {
+function runner(...outcomes: { status: string; error?: string; result?: string; toolUses?: number }[]) {
 	const models: unknown[] = [];
 	const run = async (model?: unknown) => {
 		models.push(model);
-		return { id: `id${models.length}`, record: { ...outcomes.shift() } as never };
+		return { id: `id${models.length}`, record: { toolUses: 0, ...outcomes.shift() } as never };
 	};
 	return { run, models };
 }
@@ -56,4 +56,17 @@ test("sin modelo de reserva, o con resultado ya producido, no se reintenta", asy
 		await withFallback(run, A, fallback);
 		assert.equal(models.length, 1);
 	}
+});
+
+test("un 429 tras una llamada a herramienta no se reintenta: el error pasa tal cual", async () => {
+	const { run, models } = runner({ status: "error", error: REAL_429, result: "", toolUses: 1 }, { status: "completed" });
+	const out = await withFallback(run, A, B);
+	assert.deepEqual(models, [A]);
+	assert.equal(out.record.error, REAL_429);
+});
+
+test("un 429 suelto en otro texto no es un límite de uso", async () => {
+	const { run, models } = runner({ status: "error", error: "line 429: syntax error", toolUses: 0 }, { status: "completed" });
+	await withFallback(run, A, B);
+	assert.equal(models.length, 1);
 });

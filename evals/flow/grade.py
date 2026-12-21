@@ -18,6 +18,7 @@ Rubric: rubric.json beside this file lists every rule line of AGENTS.md, docs/WO
 docs/ORCHESTRATION.md and docs/PLANNING.md with one tag: hook, script, judge or unmeasured.
 """
 import argparse
+import collections
 import datetime
 import difflib
 import json
@@ -807,6 +808,13 @@ def iso_week(start):
     return f"{y}-W{w:02d}"
 
 
+def main_model(entries):
+    """The model with most assistant turns in the session, or None when no turn names one."""
+    turns = collections.Counter(m["model"] for e in entries if (m := e.get("message") or {}).get("role") == "assistant"
+                                and m.get("model"))
+    return turns.most_common(1)[0][0] if turns else None
+
+
 def grade_session(path, children):
     entries = load(path)
     h = entries[0] if entries and entries[0].get("type") == "session" else {}
@@ -814,7 +822,7 @@ def grade_session(path, children):
     start = h.get("timestamp") or ""
     return dict(session=h.get("id") or os.path.basename(path), path=path,
                 project=os.path.basename(os.path.dirname(os.path.abspath(path))), start=start,
-                week=iso_week(start) if start else "-", rules=None,
+                week=iso_week(start) if start else "-", rules=None, model=main_model(entries),
                 answers=script_answers(ev, h.get("cwd")), measures=measures(ev, path, children, entries))
 
 
@@ -1159,6 +1167,11 @@ def build_report(results, rubric, scope_lines, versions=(), reverts=None):
                 lines.append(measure_row("All sessions", results, cols))
             lines.append("")
     lines += rules_commit_table(results, versions, reverts or {}, used)
+    lines += ["### Sessions per model and rules version", "",
+              "The model is the one with most assistant turns in the session. A change of model shows here, so it is not read as a rules effect.",
+              "", "| Model | Rules version | Sessions |", "|---|---|---|"]
+    pairs = collections.Counter((r.get("model") or "unknown", r["rules"]) for r in results)
+    lines += [f"| {m} | {label(v)} | {n} |" for (m, v), n in sorted(pairs.items(), key=lambda p: (p[0][0], order.index(p[0][1])))]
 
     lines += ["", "## Script rules", "",
               "Pass rate is yes over yes plus no. A heuristic check reads patterns in the session, an exact one reads a field.",

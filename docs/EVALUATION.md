@@ -44,9 +44,15 @@ A script cannot judge intent. A reviewer in a fresh context can.
 
 The user pays for each rule in every session. So a change shows its effect in numbers.
 
-- Accept a rule change only with the report before and after it, under the same period length.
-- With fewer than 20 sessions under a rules version, the report says the sample is too small. Wait for
-  more sessions.
+- Prove a rule change with the bench, and read the report before and after it, under the same period length.
+- Sessions differ in task and model, so they cannot be compared. The bench holds both constant.
+- Run the same cases with `--pin-model <pattern>` so both variants use one model, and `-k 10` or more per variant.
+- The variant is a checkout of the commit before the change, passed with `--rules <dir>`.
+  For the effect of one rule, check out the commit without that rule or extension.
+- `run` prints the passes of both variants per case and their mean. To compare two result files, run
+  `run.py compare <A>/runs.jsonl <B>/runs.jsonl`.
+- Keep the change when the new rules pass more, or as often at lower cost, on every case.
+- Read the report's table of sessions per model first, so a model change is not taken for a rules effect.
 - A rule whose pass rate shows no relation to any outcome is a candidate. Propose its deletion to
   the user, with the report.
 - A rule that a hook could impose and that is broken in most sessions is a candidate for a hook.

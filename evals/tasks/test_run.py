@@ -806,8 +806,23 @@ class RunOnce(unittest.TestCase):
         _, rows = self.cli("--repeat", "3")
         self.assertEqual([r["run"] for r in rows], [1, 2, 3])
 
-    def test_rules_and_ref_exclude_each_other_and_rules_must_exist(self):
-        for extra in (["--rules", self.root + "/none"], ["--rules", self.root, "--ref", "HEAD"]):
+    def test_the_rules_checkout_gets_the_installed_node_modules_and_loses_the_link_after(self):
+        modules = os.path.join(self.package, "node_modules")
+        os.makedirs(modules)
+        top = self.baseline()
+        link = os.path.join(top, "node_modules")
+        self.cli("--rules", top, "-k", "1")
+        self.assertFalse(os.path.lexists(link))
+        put(os.path.join(self.root, "bin", "pi"), FAKE_PI.replace(
+            'env >"$FAKE_LOG/env"', 'ls "$PI_CODING_AGENT_DIR/git/github.com/mvicentdev/pi-config/node_modules" >/dev/null && echo ok >>"$FAKE_LOG/nm"'))
+        self.cli("--rules", top, "-k", "1")
+        self.assertEqual(self.log_of("nm").split(), ["ok", "ok"])
+        run.link_modules(top, self.home)
+        self.assertEqual(os.path.realpath(link), os.path.realpath(modules))
+
+    def test_rules_and_ref_exclude_each_other_and_rules_must_be_a_git_checkout(self):
+        for extra in (["--rules", self.root + "/none"], ["--rules", self.root, "--ref", "HEAD"],
+                      ["--rules", os.path.join(self.root, "bin")]):
             p = subprocess.run([sys.executable, RUN, "run", *extra], capture_output=True, text=True)
             self.assertEqual(p.returncode, 2, extra)
 

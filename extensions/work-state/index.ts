@@ -25,8 +25,10 @@ const args = (words: string[]) => words.filter((word) => !word.startsWith("-"));
 export function parseGit(command: string, cwd: string): Entry[] {
 	const found: Entry[] = [];
 	for (const segment of commandSegments(command)) {
-		let words = commandWords(segment);
-		if (words[0] !== "git") continue;
+		if (commandWords(segment)[0] !== "git") continue;
+		// commandWords quita `clave=valor`, también el de `git -c clave=valor`. Se parte de nuevo desde `git`.
+		let words = segment.trim().split(/\s+/);
+		words = words.slice(words.indexOf("git"));
 		let dir = cwd;
 		words = words.slice(1);
 		while (words[0] === "-C" || words[0] === "-c") {

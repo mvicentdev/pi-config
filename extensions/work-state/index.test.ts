@@ -15,6 +15,7 @@ test("cada orden de git que se apunta", () => {
 	assert.deepEqual(kinds("git branch -D feat/y"), [["branch_remove", "feat/y"]]);
 	assert.deepEqual(kinds("git checkout -b a && git switch -c b"), [["branch_add", "a"], ["branch_add", "b"]]);
 	assert.deepEqual(kinds('git commit -m "x; y" && git merge main; git push -u origin a'), [["commit", undefined], ["merge", undefined], ["push", undefined]]);
+	assert.deepEqual(kinds("git -c foo=bar commit -m x"), [["commit", undefined]]);
 	assert.deepEqual(kinds("git status && git branch --list && git checkout main && ls"), []);
 });
 

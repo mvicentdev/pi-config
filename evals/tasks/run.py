@@ -355,15 +355,22 @@ def compare(a, b):
     return grid(lines)
 
 
+def link_modules(path, home=AGENT_DIR):
+    """Links the installed node_modules into the rules checkout path when it has none. True when it did."""
+    modules = os.path.join(home, PACKAGE, "node_modules")
+    if os.path.isdir(modules) and not os.path.lexists(os.path.join(path, "node_modules")):
+        os.symlink(modules, os.path.join(path, "node_modules"))
+        return True
+    return False
+
+
 @contextlib.contextmanager
 def candidate(ref, parent, home=AGENT_DIR):
     """A detached worktree of ref under parent, with the installed node_modules, removed on exit."""
     path = os.path.join(parent, "candidate")
     subprocess.run(["git", "-C", REPO, "worktree", "add", "-q", "--detach", path, ref], check=True)
     try:
-        modules = os.path.join(home, PACKAGE, "node_modules")
-        if os.path.isdir(modules) and not os.path.exists(os.path.join(path, "node_modules")):
-            os.symlink(modules, os.path.join(path, "node_modules"))
+        link_modules(path, home)
         yield path
     finally:
         subprocess.run(["git", "-C", REPO, "worktree", "remove", "--force", path], check=True)
@@ -379,6 +386,8 @@ def run_all(args):
         configs = [("installed", installed, args.pin_model, None)]
         if args.ref or args.rules or args.model or args.subagent_models:
             package = stack.enter_context(candidate(args.ref, root)) if args.ref else args.rules or installed
+            if args.rules and link_modules(package):   # the checkout stays as it was found
+                stack.callback(os.unlink, os.path.join(package, "node_modules"))
             name = "+".join(filter(None, (args.ref, args.rules and args.rules_name, args.model,
                                           args.subagent_models and os.path.basename(args.subagent_models))))
             configs.append((name, package, args.model or args.pin_model, args.subagent_models))
@@ -431,6 +440,10 @@ def main(argv):
             args.rules = next((p for p in (os.path.join(args.rules, PACKAGE), args.rules) if os.path.isdir(p)), None)
             if not args.rules or args.ref:
                 ap.error("--rules needs an existing directory and excludes --ref")
+            try:   # the fingerprint reads its commit, so a paid run never ends on a missing one
+                git(args.rules, "rev-parse", "--git-dir")
+            except subprocess.CalledProcessError:
+                ap.error(f"--rules {args.rules} is not a git checkout")
         if args.subagent_models:   # before any paid run
             args.subagent_models = os.path.abspath(args.subagent_models)
             try:

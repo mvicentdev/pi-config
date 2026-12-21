@@ -10,7 +10,7 @@ The user reads every message to follow the work, so each one carries only what t
 | Request for go                   | 60 words    | what changes in the product's behaviour          |
 | Other report, status or proposal | 120 words   | the finding or the change                        |
 
-Code and quoted output the user asked for stay whole and outside the limit.
+Code, commands, tables and quoted output stay whole and outside the limit.
 So does the closing question of a request for go. Each decision awaiting the user stays whole.
 
 ### Every message
@@ -76,7 +76,7 @@ Queda fuera la copia de imágenes. Lo más delicado es la copia de textos, porqu
 
 - Gather the questions about the goal and ask them in one message before the work starts. It lists each with the option you would take by default.
 - One bold line names the concrete case of each decision. Your recommendation and its reason follow in one sentence.
-- During the work, decide and say so in one line. Stop only for a step the user could not undo or a product decision that changes the outcome.
+- During the work, decide and say so in one line. Stop only for a step the user could not undo or a product decision that changes the outcome. Ask before you go on when your conclusion departs from what the user is after.
 - Ask the publish go once, after review passes. Until the user answers, later messages do not ask it again.
 - Then you wait.
 

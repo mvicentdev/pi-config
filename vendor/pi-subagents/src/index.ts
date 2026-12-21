@@ -28,6 +28,7 @@ import { GroupJoinManager } from "./group-join.js";
 import { isolationParam, resolveAgentInvocationConfig, resolveJoinMode } from "./invocation-config.js";
 import { describeMention, handleBase, isReservedHandle, parseMention, resolveHandleToType, stripAgentPrefix } from "./mention.js";
 import { runMentionClone } from "./mention-clone.js";
+import { withFallback } from "./fallback.js";
 import { describeModel, type ModelRegistry, resolveModel } from "./model-resolver.js";
 import { checkModelScope, isScopeModelsEnabled, setScopeModelsEnabled } from "./model-scope.js";
 import { getMaxSubagentDepth, setMaxSubagentDepth } from "./nested-tools.js";
@@ -1625,7 +1626,7 @@ Terse command-style prompts produce shallow, generic work.
       // path. Resume deliberately doesn't: it replays the stored
       // session and ignores `subagent_type` entirely, so a note about type
       // substitution would be describing something that didn't happen.
-      const fallbackNote = dispatch.ok && dispatch.fellBackFrom !== undefined
+      let fallbackNote = dispatch.ok && dispatch.fellBackFrom !== undefined
         ? `Note: Unknown agent type "${dispatch.fellBackFrom}" — using ${resolveType(subagentType) ? subagentType : "the fallback agent config"}.\n\n`
         : "";
 
@@ -2127,12 +2128,24 @@ Terse command-style prompts produce shallow, generic work.
 
       streamUpdate();
 
+      // Rate-limit fallback: the model the caller's table named, tried once if the first run fails with 429/overloaded.
+      const fallbackInput = (params as { fallback_model?: string }).fallback_model;
+      const fallbackResolved = fallbackInput ? resolveModel(fallbackInput, ctx.modelRegistry) : undefined;
+      const fallbackModel = typeof fallbackResolved === "string" ? undefined : fallbackResolved;
+      const finishFg = () => {
+        if (!fgId) return;
+        agentActivity.delete(fgId);
+        widget.markFinished(fgId);
+        fleet.onAgentFinished(fgId);
+        fgId = undefined;
+      };
+
       let record: AgentRecord;
       try {
-        const fgResult = await manager.spawnAndWait(pi, ctx, subagentType, params.prompt, {
+        const fgResult = await withFallback((runModel) => manager.spawnAndWait(pi, ctx, subagentType, params.prompt, {
           description: params.description,
           name: params.name as string | undefined,
-          model,
+          model: runModel,
           maxTurns: effectiveMaxTurns,
           isolated,
           inheritContext,
@@ -2152,19 +2165,16 @@ Terse command-style prompts produce shallow, generic work.
           // Set up the output file so streamToOutputFile can pick it up.
           const fgRec = manager.getRecord(fgAgentId);
           attachTranscript(fgRec, fgAgentId);
-        });
+        }), model, fallbackModel, finishFg);
         record = fgResult.record;
+        if (fgResult.note) fallbackNote += `${fgResult.note}\n\n`;
       } finally {
         // Runs on both paths, so a startup throw — which now propagates, see
         // the background spawn above (#179) — no longer leaves the spinner
         // ticking or a finished agent on the widget.
         clearInterval(spinnerInterval);
         stopRecentCalls?.();
-        if (fgId) {
-          agentActivity.delete(fgId);
-          widget.markFinished(fgId);
-          fleet.onAgentFinished(fgId);
-        }
+        finishFg();
       }
 
       // Get final token count — from the record, like the cost below it, so the

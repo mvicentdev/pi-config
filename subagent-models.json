@@ -2,55 +2,91 @@
   "anthropic": {
     "explorer": {
       "model": "claude-sonnet-5-5",
-      "thinking": "medium"
+      "thinking": "medium",
+      "fallback": [
+        "openai-codex/gpt-6-luna"
+      ]
     },
     "researcher": {
       "model": "inherit",
-      "thinking": "medium"
+      "thinking": "medium",
+      "fallback": [
+        "openai-codex/gpt-6-luna"
+      ]
     },
     "worker": {
       "model": "inherit",
-      "thinking": "medium"
+      "thinking": "medium",
+      "fallback": [
+        "openai-codex/gpt-6-sol"
+      ]
     },
     "verifier": {
       "model": "inherit",
-      "thinking": "high"
+      "thinking": "high",
+      "fallback": [
+        "openai-codex/gpt-6-sol"
+      ]
     }
   },
   "openai-codex": {
     "explorer": {
       "model": "gpt-6-luna",
-      "thinking": "low"
+      "thinking": "low",
+      "fallback": [
+        "anthropic/claude-sonnet-5-5"
+      ]
     },
     "researcher": {
       "model": "gpt-6-luna",
-      "thinking": "medium"
+      "thinking": "medium",
+      "fallback": [
+        "anthropic/claude-sonnet-5-5"
+      ]
     },
     "worker": {
       "model": "gpt-6-sol",
-      "thinking": "medium"
+      "thinking": "medium",
+      "fallback": [
+        "anthropic/claude-sonnet-5-5"
+      ]
     },
     "verifier": {
       "model": "inherit",
-      "thinking": "high"
+      "thinking": "high",
+      "fallback": [
+        "anthropic/claude-sonnet-5-5"
+      ]
     }
   },
   "opencode-go": {
     "explorer": {
       "model": "deepseek-v4.1-flash",
-      "thinking": "low"
+      "thinking": "low",
+      "fallback": [
+        "glm-5.3-flash"
+      ]
     },
     "researcher": {
       "model": "deepseek-v4.1-flash",
-      "thinking": "medium"
+      "thinking": "medium",
+      "fallback": [
+        "glm-5.3-flash"
+      ]
     },
     "worker": {
       "model": "deepseek-v4.1-flash",
-      "thinking": "high"
+      "thinking": "high",
+      "fallback": [
+        "glm-5.3-flash"
+      ]
     },
     "verifier": {
       "model": "glm-5.3-flash",
-      "thinking": "high"
+      "thinking": "high",
+      "fallback": [
+        "deepseek-v4.1-flash"
+      ]
     }
   }
 }

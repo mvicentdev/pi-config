@@ -16,3 +16,4 @@ const jiti = createJiti(import.meta.url, {
 	},
 });
 await jiti.import("./resume.test.ts");
+await jiti.import("./fallback.test.ts");

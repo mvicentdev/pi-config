@@ -5,6 +5,7 @@
  * Un `model` sin proveedor usa el de la sesión. Uno como "openai-codex/gpt-6-sol" fija el suyo y necesita sus credenciales en auth.json.
  * Cada campo que fija la tabla sustituye al de la llamada a `Agent`. Un campo ausente o "inherit" deja el de la llamada o, sin él, el de la sesión.
  * Los ficheros de agents/ no llevan `model` ni `thinking`: pi-subagents los antepone a la llamada y anularían la tabla.
+ * `fallback` (lista de modelos) pasa a la llamada a `Agent` como `fallback_model`: el primero que no sea el usado.
  * Se lee en cada llamada, sin reiniciar. pi rebaja los niveles que el modelo no admite.
  */
 import { type Api, getSupportedThinkingLevels, type Model } from "@earendil-works/pi-ai";
@@ -13,7 +14,7 @@ import { Container, type SelectItem, SelectList, Text } from "@earendil-works/pi
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import { stateFile } from "../shared/state-file.ts";
-import { effective, type Entry, INHERIT, type Table, withChoice } from "./table.ts";
+import { type Choice, effective, fallbackModel as pickFallback, INHERIT, type Table, withChoice } from "./table.ts";
 
 const BASE = fileURLToPath(new URL("../../subagent-models.json", import.meta.url));
 const USER = stateFile("subagent-models.json");
@@ -29,6 +30,10 @@ function write(table: Table) {
 
 /** Lo que rige para `agent` con la sesión en `provider`: la base y el fichero del usuario, leídos en cada llamada. */
 export const configured = (provider: string, agent: string) => effective(read(BASE), read(USER), provider, agent);
+
+/** El modelo de reserva de `agent` con la sesión en `provider/sessionModelId`: el primero de su lista que no sea el que usa. */
+export const fallbackModel = (provider: string, sessionModelId: string, agent: string) =>
+	pickFallback(read(BASE), read(USER), provider, sessionModelId, agent);
 
 const describe = ({ model, thinking }: { model: string; thinking: string }) =>
 	`${model === INHERIT ? "modelo de la sesión" : model} · ${thinking === INHERIT ? "razonamiento de la sesión" : thinking}`;
@@ -60,7 +65,7 @@ function pick(ctx: ExtensionCommandContext, title: string, items: SelectItem[], 
 	});
 }
 
-type Choosing = { ctx: ExtensionCommandContext; provider: string; agent: string; current: Required<Entry>; common: Required<Entry> };
+type Choosing = { ctx: ExtensionCommandContext; provider: string; agent: string; current: Choice; common: Choice };
 
 const pickAgent = (ctx: ExtensionCommandContext, provider: string, base: Table, user: Table) =>
 	pick(
@@ -125,10 +130,13 @@ async function choose(ctx: ExtensionCommandContext) {
 export default function subagentModels(pi: ExtensionAPI) {
 	pi.on("tool_call", (event, ctx) => {
 		if (event.toolName !== "Agent" || !ctx.model) return;
-		const input = event.input as { subagent_type?: string; model?: string; thinking?: string };
+		const input = event.input as { subagent_type?: string; model?: string; thinking?: string; fallback_model?: string };
 		const { model, thinking } = configured(ctx.model.provider, input.subagent_type ?? "");
 		if (model !== INHERIT) input.model = model;
 		if (thinking !== INHERIT) input.thinking = thinking;
+		// pi-subagents reintenta una vez con él si el subagente falla por límite de uso (429, overloaded).
+		const fallback = fallbackModel(ctx.model.provider, ctx.model.id, input.subagent_type ?? "");
+		if (fallback) input.fallback_model = fallback;
 	});
 
 	pi.registerCommand("subagent-models", {

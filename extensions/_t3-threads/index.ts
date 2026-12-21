@@ -11,12 +11,13 @@ import { extensionCanonicalNames, parseExtSelectors, SUBAGENT_TOOL_NAMES } from 
 import { BUILTIN_TOOL_NAMES } from "../../vendor/pi-subagents/src/agent-types.ts";
 import { parseAgentFrontmatter } from "../../vendor/pi-subagents/src/custom-agents.ts";
 import { detectEnv } from "../../vendor/pi-subagents/src/env.ts";
+import { isRateLimit } from "../../vendor/pi-subagents/src/fallback.ts";
 import { buildAgentPrompt } from "../../vendor/pi-subagents/src/prompts.ts";
 import { preloadSkills } from "../../vendor/pi-subagents/src/skill-loader.ts";
 import type { AgentConfig } from "../../vendor/pi-subagents/src/types.ts";
 import { agentTypes } from "../review-guard/review.ts";
-import { isT3Child, isT3Parent, markedRole, ROLE_ENTRY, roleEntry, roleMarker, THREAD_ROLES, type ThreadRole, threadRole } from "../shared/t3.ts";
-import { configured } from "../subagent-models/index.ts";
+import { isT3Child, isT3Parent, markedRole, parseWake, ROLE_ENTRY, roleEntry, roleMarker, THREAD_ROLES, type ThreadRole, threadRole } from "../shared/t3.ts";
+import { configured, fallbackModel } from "../subagent-models/index.ts";
 import { INHERIT } from "../subagent-models/table.ts";
 
 const DIRECTORY = dirname(fileURLToPath(import.meta.url));
@@ -73,10 +74,18 @@ function agentType(input: Record<string, unknown>, entries: readonly unknown[]):
 	return typeof type === "string" ? type.toLowerCase() : undefined;
 }
 
-export function createT3Threads(env: Record<string, string | undefined> = process.env, table: typeof configured = configured) {
+export function createT3Threads(env: Record<string, string | undefined> = process.env, table: typeof configured = configured, fallback: typeof fallbackModel = fallbackModel) {
 	return function t3Threads(pi: ExtensionAPI) {
 		if (isT3Parent(env)) {
 			pi.on("before_agent_start", (event) => ({ systemPrompt: `${event.systemPrompt}\n\n${ADAPTER}` }));
+			// Un hijo que falla por límite de uso no lo ve ninguna otra extensión: su fallo llega aquí, en el despertar.
+			pi.on("input", (event, ctx) => {
+				const wake = parseWake(event.text);
+				const role = wake && threadRole(wake.title);
+				const model = role && ctx.model && fallback(ctx.model.provider, ctx.model.id, role);
+				if (!wake || wake.status !== "failed" || !isRateLimit(wake.summary) || !model) return { action: "continue" as const };
+				return { action: "transform" as const, text: `${event.text}\n\nRelaunch once with target.model "${model}" (fallback for ${role}).` };
+			});
 			pi.on("tool_call", (event, ctx) => {
 				const input = (event.input ?? {}) as Record<string, unknown>;
 				if (event.toolName === "Agent") {

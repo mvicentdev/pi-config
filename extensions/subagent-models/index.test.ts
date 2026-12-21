@@ -103,3 +103,25 @@ test("fuera de la interfaz interactiva avisa y no abre ningún selector", async 
 	assert.deepEqual(notices, ["/subagent-models necesita la interfaz interactiva."]);
 	assert.equal(asked.length, 0);
 });
+
+test("la llamada a Agent lleva el fallback del rol, el primero que no es el modelo usado", () => {
+	fs.writeFileSync(USER, JSON.stringify({ anthropic: { verifier: { model: "openai-codex/gpt-6-sol", fallback: ["openai-codex/gpt-6-sol", "anthropic/claude-sonnet-5-5"] } } }));
+	let hook: Function | undefined;
+	subagentModels({ on: (name: string, fn: Function) => name === "tool_call" && (hook = fn), registerCommand() {} } as never);
+	const call = (input: Record<string, unknown>, id = "claude-opus-5") =>
+		hook!({ toolName: "Agent", input }, { model: { provider: "anthropic", id } });
+	const input: Record<string, unknown> = { subagent_type: "verifier" };
+	call(input);
+	assert.equal(input.model, "openai-codex/gpt-6-sol");
+	assert.equal(input.fallback_model, "anthropic/claude-sonnet-5-5");
+});
+
+test("con el modelo de la sesión, el fallback no puede ser esa misma sesión", () => {
+	fs.writeFileSync(USER, JSON.stringify({ anthropic: { verifier: { fallback: ["anthropic/claude-opus-5", "openai-codex/gpt-6-sol"] } } }));
+	let hook: Function | undefined;
+	subagentModels({ on: (name: string, fn: Function) => name === "tool_call" && (hook = fn), registerCommand() {} } as never);
+	const input: Record<string, unknown> = { subagent_type: "verifier" };
+	hook!({ toolName: "Agent", input }, { model: { provider: "anthropic", id: "claude-opus-5" } });
+	assert.equal(input.model, undefined);
+	assert.equal(input.fallback_model, "openai-codex/gpt-6-sol");
+});

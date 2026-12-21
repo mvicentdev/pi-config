@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { extensionCanonicalNames } from "../../vendor/pi-subagents/src/agent-runner.ts";
 import feedbackReminder, { FEEDBACK } from "../feedback-reminder/index.ts";
 import { THREAD_ROLES } from "../shared/t3.ts";
-import { effective } from "../subagent-models/table.ts";
+import { effective, fallbackModel } from "../subagent-models/table.ts";
 import { ADAPTER, AGENT_REASON, createT3Threads, DELEGATE_REASON } from "./index.ts";
 
 // La prueba no depende del hilo de T3 en el que corra quien la lanza.
@@ -43,7 +43,7 @@ const TOOLS = [
 function load(env: Record<string, string | undefined>, ...entries: unknown[]) {
 	const handlers = new Map<string, (event: any, ctx?: any) => any>();
 	const active: string[][] = [];
-	createT3Threads(env, table)({
+	createT3Threads(env, table, (provider, id, role) => fallbackModel(BASE, {}, provider, id, role))({
 		on: (name: string, handler: never) => handlers.set(name, handler),
 		getAllTools: () => TOOLS,
 		setActiveTools: (names: string[]) => active.push(names),
@@ -270,4 +270,30 @@ test("ningún subagente carga la extensión", () => {
 		const excluded = (text.match(/^exclude_extensions:(.*)$/m)?.[1] ?? "").split(",").map((name) => name.trim().toLowerCase());
 		assert.ok(names.some((name) => excluded.includes(name)), `${file} excluye _t3-threads`);
 	}
+});
+
+// Un despertar real, con el error del proveedor tal como lo guarda una sesión de pi.
+const RATE = `429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit. Please try again later."},"request_id":"req_011CheisNHY6KBLGqnzeNvFw"}`;
+const wake = (title: string, status: string, summary: string) =>
+	`Delegated task node:delegated-task:abc (${title}) in child thread thread:delegated-task:abc [${status}]:\n${summary}`;
+
+test("padre: un despertar fallido por 429 recibe la línea con el fallback de su rol", () => {
+	const { handlers } = load(PARENT);
+	const input = handlers.get("input")!;
+	const text = wake("verifier: revisar", "failed", RATE);
+	const out = input({ text }, { model: SESSION_MODEL });
+	assert.deepEqual(out, {
+		action: "transform",
+		text: `${text}\n\nRelaunch once with target.model "openai-codex/gpt-6-sol" (fallback for verifier).`,
+	});
+});
+
+test("padre: otro fallo, un despertar completado o un mensaje cualquiera no se tocan", () => {
+	const input = load(PARENT).handlers.get("input")!;
+	for (const text of [
+		wake("verifier: revisar", "failed", "Workspace preparation failed during provision worktree"),
+		wake("verifier: revisar", "completed", `Hit a rate limit: ${RATE}`),
+		wake("revisar", "failed", RATE),
+		`Hola, un 429 ${RATE}`,
+	]) assert.deepEqual(input({ text }, { model: SESSION_MODEL }), { action: "continue" });
 });

@@ -17,6 +17,7 @@ import {
 	type GitLookup,
 	GO_REASON,
 	injected,
+	launchedThread,
 	mergesIntoDefault,
 	PUBLISH_REASON,
 	publishes,
@@ -44,7 +45,7 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 		const isWorker = (type: unknown) => String(type).toLowerCase() === "worker";
 		// En T3 Code un verifier corre en un hilo hijo lanzado con delegate_task, y su final llega como despertar por input.
 		// El despertar no trae el id de la llamada, así que el lanzamiento se casa por título: cola por título, el más antiguo primero.
-		const pendingLaunch = new Map<string, { title: string; at: number }>();
+		const pendingLaunch = new Map<string, number>();
 		const isDelegate = (toolName: string) => /__delegate_task$/.test(toolName);
 		// Un worker en cola que se para, o uno que se para al crear su worktree, no avisa al acabar.
 		// Al publicar, pi-subagents dice cuáles siguen en cola o en marcha. Sin registro cuentan solo los eventos.
@@ -86,7 +87,7 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 			const resumed = typeof input.resume === "string" && input.resume ? (types.get(input.resume) ?? "worker") : undefined;
 			const worker = event.toolName === "Agent" && isWorker(resumed ?? input.subagent_type);
 			if (changesFiles(event.toolName, input) || worker) running.add(event.toolCallId);
-			if (isDelegate(event.toolName) && threadRole(String(input.title ?? "")) === "verifier") pendingLaunch.set(event.toolCallId, { title: String(input.title), at: now() });
+			if (isDelegate(event.toolName) && threadRole(String(input.title ?? "")) === "verifier") pendingLaunch.set(event.toolCallId, now());
 			if (event.toolName !== "bash") return undefined;
 			const command = String(input.command ?? "");
 			if (!publishes(command) && !mergesIntoDefault(command, ctx.cwd, git)) return undefined;
@@ -99,7 +100,8 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 			const launch = pendingLaunch.get(event.toolCallId);
 			pendingLaunch.delete(event.toolCallId);
 			if (event.isError) return undefined;
-			if (launch) state.launch(launch.title, launch.at);
+			const thread = launchedThread(event.content);
+			if (launch !== undefined && thread) state.launch(thread, launch);
 			if (changesFiles(event.toolName, event.input)) state.change(now());
 			if (event.toolName === "Agent") {
 				const { agentId, subagentType } = (event.details ?? {}) as Record<string, unknown>;

@@ -424,9 +424,10 @@ test("un despertar de T3 Code no es el visto bueno del usuario", () => {
 	assert.deepEqual(s.push(), NO_GO);
 });
 
-const wake = (title: string, summary: string, status = "completed") =>
-	`Delegated task task-1 (${title}) in child thread thread:delegated-task:abc [${status}]:\n${summary}`;
-const delegate = (s: ReturnType<typeof session>, title: string) => s.run("mcp__t3-code__delegate_task", { title, task: "Revisa." });
+const wake = (title: string, summary: string, status = "completed", thread = "abc") =>
+	`Delegated task task-1 (${title}) in child thread thread:delegated-task:${thread} [${status}]:\n${summary}`;
+const delegate = (s: ReturnType<typeof session>, title: string, thread = "abc") =>
+	s.run("mcp__t3-code__delegate_task", { title, task: "Revisa." }, { content: [{ type: "text", text: JSON.stringify({ childThreadId: `thread:delegated-task:${thread}` }) }] });
 
 test("un hilo verifier que pasa deja publicar como un verifier nativo", () => {
 	const s = session();
@@ -483,8 +484,8 @@ test("un despertar [completed] de un worker en hilo cuenta como un cambio nuevo"
 	s.say(wake("worker: arreglar", "Hecho."), "rpc");
 	s.say();
 	assert.deepEqual(s.push(), REFUSED);
-	delegate(s, "verifier: revisar");
-	s.say(wake("verifier: revisar", "Verdict: pass"), "rpc");
+	delegate(s, "verifier: revisar", "v2");
+	s.say(wake("verifier: revisar", "Verdict: pass", "completed", "v2"), "rpc");
 	s.say();
 	assert.equal(s.push(), undefined);
 });
@@ -512,6 +513,28 @@ test("un despertar de worker, sea cual sea su estado, cuenta como un cambio nuev
 		s.say();
 		assert.deepEqual(s.push(), REFUSED, status);
 	}
+});
+
+test("un verifier abandonado no oculta el pase de otro hilo con el mismo título", () => {
+	const s = session();
+	delegate(s, "verifier: revisar", "a");
+	s.edit();
+	delegate(s, "verifier: revisar", "b");
+	s.say(wake("verifier: revisar", "Verdict: pass", "completed", "b"), "rpc");
+	s.say();
+	assert.equal(s.push(), undefined);
+});
+
+test("un verifier reanudado no toma la hora de otro hilo con el mismo título", () => {
+	const s = session();
+	delegate(s, "verifier: revisar", "a");
+	s.say(wake("verifier: revisar", "Parado.", "interrupted", "a"), "rpc");
+	s.edit();
+	delegate(s, "verifier: revisar", "b");
+	s.say(wake("verifier: revisar", "Verdict: fail", "completed", "b"), "rpc");
+	s.say(wake("verifier: revisar", "Verdict: pass", "completed", "a"), "rpc");
+	s.say();
+	assert.deepEqual(s.push(), REFUSED);
 });
 
 test("en un hilo hijo de T3 Code el guard no registra nada: es el subagente", () => {

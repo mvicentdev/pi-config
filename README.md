@@ -137,6 +137,7 @@ pi -ne -e ~/src/pi-config-wt/<nombre>/extensions/<extensión>/index.ts --no-sess
 
 Para publicar, el título del commit sigue Conventional Commits. Se fusiona la rama en `main` y se hace
 `git push`. Cada máquina recibe el cambio al actualizar, como explica la sección Instalación.
+Un `push` a `main` espera el visto bueno del usuario, que llega tras una revisión que pasa.
 
 Los paquetes de terceros se añaden con `./packages.sh install <paquete>`, nunca con `npm` directamente.
 Regenera el manifiesto `pi` de `package.json`.

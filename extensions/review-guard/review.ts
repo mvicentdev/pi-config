@@ -25,11 +25,11 @@ export class ReviewState {
 		this.changedAt = Math.max(this.changedAt ?? at, at);
 	}
 
-	// Los lanzamientos de verifier en hilo de T3 Code que aún no han acabado, por título, el más antiguo primero.
-	launches = new Map<string, number[]>();
+	// Cuándo empezó cada verifier en hilo de T3 Code, por id de hilo. Un hilo reanudado conserva su hora de inicio.
+	launches = new Map<string, number>();
 
-	launch(title: string, at: number): void {
-		this.launches.set(title, [...(this.launches.get(title) ?? []), at]);
+	launch(threadId: string, at: number): void {
+		if (!this.launches.has(threadId)) this.launches.set(threadId, at);
 	}
 
 	pass(startedAt: number): void {
@@ -72,14 +72,24 @@ export function applyAgent(state: ReviewState, outcome: AgentOutcome): void {
 	if (type === "verifier" && SUCCEEDED.has(outcome.status) && verdictPasses(outcome.report)) state.pass(outcome.startedAt);
 }
 
+// El resultado de delegate_task es un JSON en texto con el childThreadId, el mismo que lleva el despertar.
+export function launchedThread(content: unknown): string | undefined {
+	try {
+		const id = JSON.parse(textOf(content))?.childThreadId;
+		return typeof id === "string" && id ? id : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 // Un hilo worker deja cambios que el padre no ve, también si lo paran o falla: cualquier despertar suyo es un cambio nuevo.
 // Solo un hilo lanzado como verifier y acabado con [completed] cuenta. Un Verdict: pass bajo otro título o estado no desbloquea.
 export function applyWake(state: ReviewState, text: string, at: number): void {
 	const wake = parseWake(text);
 	const role = wake && threadRole(wake.title);
 	if (role === "worker") state.change(at);
-	// Solo un despertar completed gasta el lanzamiento: un hilo interrumpido y reanudado despierta otra vez con el mismo título.
-	const startedAt = wake?.status === "completed" && role === "verifier" ? state.launches.get(wake.title)?.shift() : undefined;
+	// El lanzamiento se busca por hilo: un hilo interrumpido y reanudado conserva su hora, y otro hilo con el mismo título no la toca.
+	const startedAt = wake?.status === "completed" && role === "verifier" ? state.launches.get(wake.childThreadId) : undefined;
 	if (wake && startedAt !== undefined) applyAgent(state, { type: "verifier", status: wake.status, report: wake.summary, startedAt, completedAt: at });
 }
 
@@ -141,7 +151,7 @@ export function rebuild(entries: readonly unknown[]): ReviewState {
 	// ponytail: la hora del mensaje es anterior a la del tool_call. Con ejecución en paralelo coincide con el vivo, porque pi prepara
 	// todas las llamadas antes de ejecutar ninguna. En secuencial, un cambio del mismo mensaje previo al lanzamiento queda sin cubrir:
 	// de más bloqueo, nunca de menos. Para igualarlo haría falta la hora del tool_call, que la sesión no guarda.
-	const pending = new Map<string, { title: string; at: number }>();
+	const pending = new Map<string, number>();
 	for (const raw of entries) {
 		const entry = (raw ?? {}) as Entry;
 		if (entry.type === "custom" && entry.customType === "subagents:record") {
@@ -161,14 +171,15 @@ export function rebuild(entries: readonly unknown[]): ReviewState {
 				inputs.set(block.id, block.arguments);
 				const title = String(block.arguments?.title ?? "");
 				if (/__delegate_task$/.test(String(block.name)) && threadRole(title) === "verifier")
-					pending.set(block.id, { title, at: typeof message.timestamp === "number" ? message.timestamp : 0 });
+					pending.set(block.id, typeof message.timestamp === "number" ? message.timestamp : 0);
 			}
 		}
 		if (message?.role !== "toolResult") continue;
 		const launch = pending.get(String(message.toolCallId));
 		pending.delete(String(message.toolCallId));
 		if (message.isError === true) continue;
-		if (launch) state.launch(launch.title, launch.at);
+		const thread = launchedThread(message.content);
+		if (launch !== undefined && thread) state.launch(thread, launch);
 		const toolName = String(message.toolName);
 		const at = typeof message.timestamp === "number" ? message.timestamp : 0;
 		if (changesFiles(toolName, inputs.get(String(message.toolCallId)))) state.change(at);

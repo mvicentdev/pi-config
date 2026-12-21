@@ -274,6 +274,13 @@ test("ningún subagente carga la extensión", () => {
 
 // Un despertar real, con el error del proveedor tal como lo guarda una sesión de pi.
 const RATE = `429 {"type":"error","error":{"type":"rate_limit_error","message":"This request would exceed your account's rate limit. Please try again later."},"request_id":"req_011CheisNHY6KBLGqnzeNvFw"}`;
+// Los modelos con credenciales: solo el de reserva del verifier.
+const registry = (...ids: string[]) => ({
+	find: (provider: string, id: string) => (ids.includes(`${provider}/${id}`) ? { provider, id } : undefined),
+	getAvailable: () => ids.map((m) => ({ provider: m.split("/")[0], id: m.split("/")[1], name: m })),
+	getAll: () => [],
+});
+const AUTHED = { model: SESSION_MODEL, modelRegistry: registry("openai-codex/gpt-6-sol") };
 const wake = (title: string, status: string, summary: string) =>
 	`Delegated task node:delegated-task:abc (${title}) in child thread thread:delegated-task:abc [${status}]:\n${summary}`;
 
@@ -281,7 +288,7 @@ test("padre: un despertar fallido por 429 recibe la línea con el fallback de su
 	const { handlers } = load(PARENT);
 	const input = handlers.get("input")!;
 	const text = wake("verifier: revisar", "failed", RATE);
-	const out = input({ text }, { model: SESSION_MODEL });
+	const out = input({ text }, AUTHED);
 	assert.deepEqual(out, {
 		action: "transform",
 		text: `${text}\n\nRelaunch once with target.model "openai-codex/gpt-6-sol" (fallback for verifier).`,
@@ -295,5 +302,11 @@ test("padre: otro fallo, un despertar completado o un mensaje cualquiera no se t
 		wake("verifier: revisar", "completed", `Hit a rate limit: ${RATE}`),
 		wake("revisar", "failed", RATE),
 		`Hola, un 429 ${RATE}`,
-	]) assert.deepEqual(input({ text }, { model: SESSION_MODEL }), { action: "continue" });
+	]) assert.deepEqual(input({ text }, AUTHED), { action: "continue" });
+});
+
+test("padre: sin credenciales para el modelo de reserva no añade la línea", () => {
+	const input = load(PARENT).handlers.get("input")!;
+	const text = wake("verifier: revisar", "failed", RATE);
+	assert.deepEqual(input({ text }, { model: SESSION_MODEL, modelRegistry: registry() }), { action: "continue" });
 });

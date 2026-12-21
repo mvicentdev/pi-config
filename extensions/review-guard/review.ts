@@ -78,8 +78,9 @@ export function applyWake(state: ReviewState, text: string, at: number): void {
 	const wake = parseWake(text);
 	const role = wake && threadRole(wake.title);
 	if (role === "worker") state.change(at);
-	const startedAt = wake && role === "verifier" ? state.launches.get(wake.title)?.shift() : undefined;
-	if (wake?.status === "completed" && startedAt !== undefined) applyAgent(state, { type: "verifier", status: wake.status, report: wake.summary, startedAt, completedAt: at });
+	// Solo un despertar completed gasta el lanzamiento: un hilo interrumpido y reanudado despierta otra vez con el mismo título.
+	const startedAt = wake?.status === "completed" && role === "verifier" ? state.launches.get(wake.title)?.shift() : undefined;
+	if (wake && startedAt !== undefined) applyAgent(state, { type: "verifier", status: wake.status, report: wake.summary, startedAt, completedAt: at });
 }
 
 // edit y write cambian siempre un fichero. lsp_fix solo con write: true.

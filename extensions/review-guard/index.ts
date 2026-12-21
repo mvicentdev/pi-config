@@ -44,7 +44,7 @@ export function createReviewGuard(now: () => number = Date.now, registry: () => 
 		let types = new Map<string, string>();
 		const isWorker = (type: unknown) => String(type).toLowerCase() === "worker";
 		// En T3 Code un verifier corre en un hilo hijo lanzado con delegate_task, y su final llega como despertar por input.
-		// El despertar no trae el id de la llamada, así que el lanzamiento se casa por título: cola por título, el más antiguo primero.
+		// El despertar no trae el id de la llamada, así que el lanzamiento se casa por hilo hijo: el resultado de delegate_task y el despertar llevan el mismo id.
 		const pendingLaunch = new Map<string, number>();
 		const isDelegate = (toolName: string) => /__delegate_task$/.test(toolName);
 		// Un worker en cola que se para, o uno que se para al crear su worktree, no avisa al acabar.

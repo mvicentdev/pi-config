@@ -545,3 +545,20 @@ test("en un hilo hijo de T3 Code el guard no registra nada: es el subagente", ()
 		delete process.env.T3CODE_THREAD_ID;
 	}
 });
+
+// Forma real de T3 desde 2026-12-21: título entre comillas, estado antes de «in child thread», id corto y sin taskId.
+const wakeNew = (title: string, summary: string, status = "completed", thread = "abc") =>
+	`Delegated task "${title}" [${status}] in child thread thread:delegated-task:${thread} (…${thread.slice(-4)}):\n${summary}`;
+
+test("forma nueva: un verifier completado con Verdict: pass deja publicar y el fin de un worker es un cambio", () => {
+	const s = session();
+	s.edit();
+	delegate(s, "verifier: corrección de la ronda 6");
+	s.say(wakeNew("verifier: corrección de la ronda 6", "Verdict: pass"), "rpc");
+	s.say();
+	assert.equal(s.push(), undefined);
+	delegate(s, "worker: arreglar", "w1");
+	s.say(wakeNew("worker: arreglar", "Hecho.", "completed", "w1"), "rpc");
+	s.say();
+	assert.deepEqual(s.push(), REFUSED);
+});

@@ -47,15 +47,18 @@ export function excludedInChild(name: string, ctx: { sessionManager: { getEntrie
 	return line.split(",").some((item) => item.trim().toLowerCase() === name);
 }
 
-// Al acabar un hijo, T3 despierta al padre con un mensaje de usuario:
-// «Delegated task <taskId> (<title>) in child thread <childThreadId> [completed|failed]:\n<summary>».
-// El título puede llevar paréntesis: cuenta el último «) in child thread ».
-export type Wake = { taskId: string; title: string; childThreadId: string; status: string; summary: string };
-const WAKE = /^Delegated task (\S+) \(([^\n]*)\) in child thread (\S+) \[?(\w+)\]?:\n?([\s\S]*)$/;
+// Al acabar un hijo, T3 despierta al padre con un mensaje de usuario. Hay dos formas:
+// nueva: «Delegated task "<title>" [completed|failed] in child thread <childThreadId> (<id corto>):\n<summary>», sin taskId.
+// vieja: «Delegated task <taskId> (<title>) in child thread <childThreadId> [completed|failed]:\n<summary>».
+// El título puede llevar comillas o paréntesis: cuenta la última cabecera de la línea.
+export type Wake = { taskId?: string; title: string; childThreadId: string; status: string; summary: string };
+const WAKE = /^Delegated task "([^\n]*)" \[?(\w+)\]? in child thread (\S+)(?: \([^)\n]*\))?:\n?([\s\S]*)$/;
+const OLD_WAKE = /^Delegated task (\S+) \(([^\n]*)\) in child thread (\S+) \[?(\w+)\]?:\n?([\s\S]*)$/;
 
 export function parseWake(text: string): Wake | undefined {
-	const match = WAKE.exec(text.trimStart());
-	if (!match) return undefined;
-	const [, taskId, title, childThreadId, status, summary] = match;
-	return { taskId, title, childThreadId, status, summary };
+	const trimmed = text.trimStart();
+	const now = WAKE.exec(trimmed);
+	if (now) return { title: now[1], status: now[2], childThreadId: now[3], summary: now[4] };
+	const old = OLD_WAKE.exec(trimmed);
+	return old ? { taskId: old[1], title: old[2], childThreadId: old[3], status: old[4], summary: old[5] } : undefined;
 }

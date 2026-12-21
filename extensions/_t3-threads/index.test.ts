@@ -295,6 +295,15 @@ test("padre: un despertar fallido por 429 recibe la línea con el fallback de su
 	});
 });
 
+test("padre: un despertar [failed] de la forma nueva por 429 recibe el fallback", () => {
+	const { handlers } = load(PARENT);
+	const text = `Delegated task "verifier: revisar" [failed] in child thread thread:delegated-task:abc (…abc):\n${RATE}`;
+	assert.deepEqual(handlers.get("input")!({ text }, AUTHED), {
+		action: "transform",
+		text: `${text}\n\nRelaunch once with target.model "openai-codex/gpt-6-sol" (fallback for verifier).`,
+	});
+});
+
 test("padre: otro fallo, un despertar completado o un mensaje cualquiera no se tocan", () => {
 	const input = load(PARENT).handlers.get("input")!;
 	for (const text of [

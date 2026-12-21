@@ -14,6 +14,8 @@ A rule costs context in every session. So it stays only while it changes what th
   subagents, per rules version and per week. The report also estimates subagent launches, replies ending
   in a question and avoidable questions. It estimates repeated requests, recap openings and handoff
   requests. It estimates user stops, guard blocks and read ban bypasses.
+- A rules version is a commit on main that changed anything the live agent runs, evals aside. The report
+  lists each one, newest first, and estimates whether a revert undid it within 7 days.
 - Child threads count as subagents. The report links each one to the session that launched it, so
   their cost and guard blocks reach the parent. It also counts the child threads it could not link.
 - The estimates come from patterns in the text. Check a session by hand before you change a rule.

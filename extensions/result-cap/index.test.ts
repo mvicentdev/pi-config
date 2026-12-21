@@ -46,6 +46,15 @@ test("el despertar de un hilo hijo T3 se corta y deja su cabecera", () => {
 	assert.equal(readFileSync(pathOf(out), "utf8"), full);
 });
 
+test("el despertar de la forma nueva de T3 se corta y deja la línea Verdict:", () => {
+	const head = 'Delegated task "verifier: x" [completed] in child thread thread:delegated-task:c1 (…c1):\n';
+	const full = `${head}${words(WORD_CAP * 2)}\nVerdict: pass`;
+	const out = handlers.get("input")!({ text: full, source: "rpc" }).text as string;
+	assert.ok(out.startsWith(head));
+	assert.match(out, /\nVerdict: pass\n/);
+	assert.equal(readFileSync(pathOf(out), "utf8"), full);
+});
+
 test("un mensaje normal del usuario, largo o corto, no se toca", () => {
 	assert.deepEqual(handlers.get("input")!({ text: words(WORD_CAP * 2), source: "interactive" }), { action: "continue" });
 	assert.deepEqual(handlers.get("input")!({ text: "Delegated task t1 (x) in child thread c1 [completed]:\nok", source: "rpc" }), { action: "continue" });

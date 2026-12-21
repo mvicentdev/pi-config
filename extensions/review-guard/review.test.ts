@@ -339,6 +339,21 @@ test("el estado rehecho no aprueba un despertar de verifier fallido ni con Verdi
 	assert.equal(rebuild([...launched, user(wake("completed", "Verdict: fail"), 6)]).unreviewed(), true);
 });
 
+test("el estado rehecho aprueba un verifier reanudado tras un despertar interrumpido", () => {
+	const user = (text: string, timestamp: number) => ({ type: "message", message: { role: "user", content: [{ type: "text", text }], timestamp } });
+	const wake = (status: string, summary: string) => `Delegated task t1 (verifier: x) in child thread thread:delegated-task:abc [${status}]:\n${summary}`;
+	const edited = [call("e1", "edit", { path: "a.md" }, 1), result("e1", "edit", 2)];
+	const launched = [...edited, call("d1", "mcp__t3-code__delegate_task", { title: "verifier: x", task: "x" }, 3), result("d1", "mcp__t3-code__delegate_task", 4)];
+	const interrupted = [...launched, user(wake("interrupted", "Parado."), 5)];
+	assert.equal(rebuild([...interrupted, user(wake("completed", "Verdict: pass"), 6)]).unreviewed(), false);
+	assert.equal(rebuild([...interrupted, user(wake("completed", "Verdict: fail"), 6)]).unreviewed(), true);
+	assert.equal(rebuild([...interrupted, user(wake("completed", "Sin veredicto"), 6)]).unreviewed(), true);
+	// Un worker que acaba tras el inicio del verifier vuelve a dejar el cambio sin revisar.
+	const worker = [call("d2", "mcp__t3-code__delegate_task", { title: "worker: y", task: "x" }, 7), result("d2", "mcp__t3-code__delegate_task", 8)];
+	const workerWake = `Delegated task t2 (worker: y) in child thread thread:delegated-task:def [completed]:\nHecho.`;
+	assert.equal(rebuild([...interrupted, user(wake("completed", "Verdict: pass"), 6), ...worker, user(workerWake, 9)]).unreviewed(), true);
+});
+
 test("el estado rehecho no aprueba un cambio del mismo mensaje que lanza el verifier", () => {
 	const user = (text: string, timestamp: number) => ({ type: "message", message: { role: "user", content: [{ type: "text", text }], timestamp } });
 	const batch = {

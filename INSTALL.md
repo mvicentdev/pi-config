@@ -1,8 +1,9 @@
 # Guía de instalación para agentes
 
 Pasos que sigue un agente para instalar esta configuración de pi para un usuario, en cualquier
-máquina. Qué contiene y qué queda como personal se explica en [README.md](README.md). Funciona en
-macOS y en Linux; en Windows no, porque `install.sh` es de bash y usa enlaces simbólicos.
+máquina. Qué contiene y qué queda como personal se explica en [README.md](README.md), que también explica
+cómo se desarrolla y se publica un cambio. Funciona en
+macOS y en Linux. En Windows no, porque `install.sh` es de bash y usa enlaces simbólicos.
 
 ## Reglas
 
@@ -93,21 +94,3 @@ cd /tmp && pi -p --no-session "Responde solo: OK"
 Si el último comando falla porque no hay credenciales, el usuario abre pi y hace `/login`.
 
 Informa de cada comprobación con su resultado y de lo que quede pendiente del usuario.
-
-## Publicar cambios en la configuración común
-
-El clon de `~/.pi/agent/git` es de pi: al actualizarse lo reinicia y lo limpia, así que no se edita. Se
-trabaja en un clon propio con la identidad de GitHub `mvicentdev`:
-
-```bash
-git clone https://github.com/mvicentdev/pi-config.git
-cd pi-config
-git config user.name mvicentdev
-git config user.email 142339502+mvicentdev@users.noreply.github.com
-./packages.sh install
-```
-
-Los paquetes se gestionan con `./packages.sh`, nunca con `npm` directamente. El título del commit
-sigue Conventional Commits. El push a `main` espera el visto bueno del usuario tras ver los cambios de
-la rama. Cada usuario recibe el cambio con
-`pi update git:github.com/mvicentdev/pi-config`.

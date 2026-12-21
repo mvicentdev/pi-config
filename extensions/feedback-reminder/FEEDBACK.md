@@ -42,53 +42,41 @@ Assistant: Reutiliza el de pedidos, porque ya los ordena por fecha.
 
 ### Report
 
+- Say three things: what changes for the person who uses the product, what stays open, and what the user must decide or do.
 - A change the product's user never sees says so in one clause.
-- Give one line per finding or change with the figure that settles it, failures with their output, and what is left undone. Inside a multi-step task, name the step.
-- Keep each part the request asks for and what the user needs to decide or act.
+- Write the evidence to one file and give its path in the message. Inside a multi-step task, name the step.
+- Keep each part the request asks for.
 - Leave out the rule a finding breaks, its file and the process that led there.
 - A proposal shows only what it changes, and one clause names each asked part that stays as is.
 - A cut drops whole facts and adds no limit the source lacks. It keeps each qualifier, exception or replaced rule of a fact it keeps.
 
 <example>
 User: Valida el correo al crear el cliente.
-Assistant: La creación de clientes rechaza un correo sin formato válido. Todas las comprobaciones pasan.
+Assistant: La creación de clientes rechaza un correo sin formato válido. No queda nada abierto ni por decidir. Las pruebas están en `/tmp/validar-correo/evidence.md`.
 </example>
 
 ### Request for go
 
-- It says what is left undone, the real run that proves the change and each finding left open.
-- A table gives each acceptance criterion with the test or run that proves it. A manual check gives its steps instead.
-- It gives each check command with its exit code, and the reviewer's verdict.
-- It says how to revert the change, and each assumption taken.
-- It names the part most likely to fail and why, so the user reads it first.
-- One clause sums up the tests, documents and settings the change touches.
-- One block lists each source file the change touches. The code itself stays in the files.
-- It closes with the destination, pushed or local, and whether a merge request opens.
+- It says the three things of a report. What stays open names the part most likely to fail and why, so the user reads it first.
+- The evidence file holds each acceptance criterion with its test or run, or the steps of a manual check.
+- It also holds the real run that proves the change, each check command with its exit code and the reviewer's verdict.
+- It also holds each finding left open, how to revert the change, each assumption and the source files the change touches.
+- It closes with the go question: the destination, pushed or local, and whether a merge request opens.
 - After a fix the user asks for, the new request names only that difference.
 
 <example>
-Una campaña duplicada conserva sus textos. La copia empieza en borrador. Una llamada real responde 201 con la copia.
+Una campaña duplicada conserva sus textos y la copia empieza en borrador.
 
-Queda fuera la copia de imágenes. Un solo commit revierte el cambio. El revisor no encontró fallos. Dos pruebas nuevas cubren la copia. Lo más delicado es la copia de textos, porque reutiliza el guardado de la campaña original.
-
-| Criterio | Prueba |
-| --- | --- |
-| La copia conserva los textos | prueba de duplicado, pasa |
-| La copia empieza en borrador | prueba de estado inicial, pasa |
-
-```
-src/Campaign/Application/DuplicateCampaign.php
-src/Campaign/Domain/Campaign.php
-```
+Queda fuera la copia de imágenes. Lo más delicado es la copia de textos, porque reutiliza el guardado de la campaña original. Pruebas, revisión y cómo revertir están en `/tmp/duplicar-campana/evidence.md`.
 
 **¿Lo subo a la rama padre de publicación, sin solicitud de fusión?**
 </example>
 
 ### Question
 
-- Several open decisions go in one message. It lists each with the option you would take by default.
+- Gather the questions about the goal and ask them in one message before the work starts. It lists each with the option you would take by default.
 - One bold line names the concrete case of each decision. Your recommendation and its reason follow in one sentence.
-- Never offer permission for work inside the current request. Decide it and say so in one line.
+- During the work, decide and say so in one line. Stop only for a step the user could not undo or a product decision that changes the outcome. Ask before you go on when your conclusion departs from what the user is after.
 - Ask the publish go once, after review passes. Until the user answers, later messages do not ask it again.
 - Then you wait.
 

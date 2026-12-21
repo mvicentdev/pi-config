@@ -2,6 +2,7 @@
 
 They run no model and use no network.
 """
+import argparse
 import json
 import os
 import shutil
@@ -10,6 +11,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -533,6 +535,27 @@ class Table(unittest.TestCase):
         self.assertLessEqual(max(map(len, run.report(data).splitlines())), 100)
 
 
+class Compare(unittest.TestCase):
+    def test_the_report_ends_its_table_with_the_mean_pass_rate_of_each_configuration(self):
+        data = (rows("installed", "t", True, True) + rows("HEAD", "t", True, False)
+                + rows("installed", "u", False) + rows("HEAD", "u", None))
+        self.assertEqual(run.report(data).splitlines()[3].split(), ["mean", "50%", "50%"])
+
+    def test_two_files_give_the_passes_of_each_task_their_difference_and_the_mean(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for name, data in (("a", rows("old", "t", True) + rows("installed", "t", True, False, None) + rows("installed", "u", True)),
+                           ("b", rows("installed", "t", True, True, True, False) + rows("installed", "u", False))):
+            put(os.path.join(d, name), "".join(json.dumps(r) + "\n" for r in data))
+        out = run.compare(os.path.join(d, "a"), os.path.join(d, "b"))
+        self.assertEqual([line.split() for line in out.splitlines()],
+                         [["task", "A", "B", "B", "-", "A"], ["t", "1/2", "3/4", "+25%"],
+                          ["u", "1/1", "0/1", "-100%"], ["mean", "75%", "38%", "-38%"]])
+        p = subprocess.run([sys.executable, RUN, "compare", os.path.join(d, "a"), os.path.join(d, "b")],
+                           capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, out))
+
+
 class Comparison(unittest.TestCase):
     def test_sign_test_matches_hand_values(self):
         for better, worse, p in ((5, 0, 0.0625), (6, 0, 0.03125), (4, 1, 0.375), (1, 4, 0.375), (0, 0, 1), (3, 3, 1)):
@@ -756,6 +779,83 @@ class RunOnce(unittest.TestCase):
         self.assertIn("\nHEAD+m against installed: better on 0 tasks, worse on 0, equal on 1, sign test p = 1\n",
                       stdout)
         self.assertRegex(stdout, r"\ninstalled +0\.75 +\d+\.\d +3\.0 +1\.0 +3\.0\nHEAD\+m +0\.75 +\d+\.\d +3\.0 +1\.0 +3\.0\n")
+
+    def baseline(self, nested=False):
+        """A rules checkout of its own, bare or inside an agent directory, that opens with other rules."""
+        top = os.path.join(self.root, "baseline")
+        package = os.path.join(top, run.PACKAGE) if nested else top
+        put(os.path.join(package, "AGENTS.md"), "baseline rules\n")
+        for args in (("init", "-q"), ("add", "-A"), ("commit", "-q", "-m", "base")):
+            run.git(package, *args)
+        return top
+
+    def test_rules_runs_the_candidate_with_the_rules_of_a_repo_or_an_agent_directory(self):
+        for nested in (False, True):
+            put(os.path.join(self.log, "rules"), "")
+            top = self.baseline(nested)
+            _, rows = self.cli("--rules", top, "--pin-model", "m", "-k", "1")
+            self.assertEqual([r["config"] for r in rows], ["installed", "baseline"])
+            self.assertEqual(self.log_of("rules").splitlines(), ["m installed rules", "m baseline rules"])
+            shutil.rmtree(top)
+
+    def test_pin_model_gives_every_run_the_model_and_model_overrides_it_for_the_candidate(self):
+        _, rows = self.cli("--pin-model", "m", "-k", "1")
+        self.assertEqual(self.log_of("rules").splitlines(), ["m installed rules"])
+        self.cli("--pin-model", "m", "--model", "n", "-k", "1")
+        self.assertEqual(self.log_of("rules").splitlines()[1:], ["m installed rules", "n installed rules"])
+
+    def test_repeat_is_k_and_the_rows_number_the_runs_of_a_variant(self):
+        _, rows = self.cli("--repeat", "3")
+        self.assertEqual([r["run"] for r in rows], [1, 2, 3])
+
+    def test_the_rules_checkout_gets_the_installed_node_modules_and_loses_the_link_after(self):
+        modules = os.path.join(self.package, "node_modules")
+        os.makedirs(modules)
+        top = self.baseline()
+        link = os.path.join(top, "node_modules")
+        self.cli("--rules", top, "-k", "1")
+        self.assertFalse(os.path.lexists(link))
+        put(os.path.join(self.root, "bin", "pi"), FAKE_PI.replace(
+            'env >"$FAKE_LOG/env"', 'ls "$PI_CODING_AGENT_DIR/git/github.com/mvicentdev/pi-config/node_modules" >/dev/null && echo ok >>"$FAKE_LOG/nm"'))
+        self.cli("--rules", top, "-k", "1")
+        self.assertEqual(self.log_of("nm").split(), ["ok", "ok"])
+        run.link_modules(top, self.home)
+        self.assertEqual(os.path.realpath(link), os.path.realpath(modules))
+
+    def test_a_run_that_raises_still_removes_the_link_from_the_rules_checkout(self):
+        os.makedirs(os.path.join(self.package, "node_modules"))
+        top = self.baseline()
+        link, seen = os.path.join(top, "node_modules"), []
+
+        def boom(*args, **kwargs):
+            seen.append(os.path.islink(link))
+            raise RuntimeError("boom")
+        args = argparse.Namespace(ref=None, rules=top, rules_name="baseline", model=None, pin_model=None,
+                                  subagent_models=None, k=1, timeout=5, task=["fix-with-test"])
+        link_modules = run.link_modules
+        with (mock.patch.object(run, "AGENT_DIR", self.home), mock.patch.object(run, "RUNS", self.root + "/runs"),
+              mock.patch.object(run, "run_once", boom),
+              mock.patch.object(run, "link_modules", lambda path: link_modules(path, self.home))):
+            with self.assertRaises(RuntimeError):
+                run.run_all(args)
+        self.assertEqual(seen, [True])
+        self.assertFalse(os.path.lexists(link))
+
+    def test_a_real_node_modules_in_the_rules_checkout_stays_as_it_was(self):
+        os.makedirs(os.path.join(self.package, "node_modules"))
+        top = self.baseline()
+        mine = os.path.join(top, "node_modules", "dep", "index.js")
+        put(mine, "mine\n")
+        self.cli("--rules", top, "-k", "1")
+        self.assertFalse(os.path.islink(os.path.join(top, "node_modules")))
+        with open(mine) as fh:
+            self.assertEqual(fh.read(), "mine\n")
+
+    def test_rules_and_ref_exclude_each_other_and_rules_must_be_a_git_checkout(self):
+        for extra in (["--rules", self.root + "/none"], ["--rules", self.root, "--ref", "HEAD"],
+                      ["--rules", os.path.join(self.root, "bin")]):
+            p = subprocess.run([sys.executable, RUN, "run", *extra], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2, extra)
 
     def test_a_model_alone_runs_the_installed_rules_with_it(self):
         _, rows = self.cli("--model", "m", "-k", "1")

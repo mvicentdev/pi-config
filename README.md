@@ -31,29 +31,63 @@ pi carga como paquete lo que la tabla marca así. El script enlaza en `~/.pi/age
 | `agents/` | Subagentes `explorer`, `researcher`, `worker` y `verifier` | Enlace, salvo copia propia |
 | `subagents.json`, `pi-fff.json` | Ajustes de pi-subagents y pi-fff | Enlace, salvo copia propia |
 | `subagent-models.json` | Modelo y razonamiento de cada subagente por proveedor | Paquete |
-| `extensions/` | Extensiones propias, que detalla la tabla siguiente | Paquete |
+| `extensions/` | Extensiones propias, que indexa la sección siguiente | Paquete |
 | `vendor/pi-subagents/` | Copia propia de `@tintinweb/pi-subagents` 0.19.0 (MIT), que se cambia aquí | Paquete |
 | `skills/` | `find-docs`, `recap` y `research` | Paquete |
 | `package.json`, `.npmrc` | Paquetes de terceros que carga pi y opciones de npm | Paquete |
 | `evals/` | Evaluaciones de cómo siguen los agentes las instrucciones | No se carga |
+| `install.sh`, `packages.sh` | Instalar la configuración y gestionar sus paquetes de terceros | No se carga |
 
 Un `AGENTS.md` personal previo pasa a `APPEND_SYSTEM.md`.
 
 ## Extensiones
 
+pi descubre las extensiones a un nivel de profundidad, así que `extensions/` es plana. Los contextos de
+abajo solo ordenan este índice.
+
+### Guardas
+
+Impiden al agente lo que perdería trabajo, llenaría el contexto o saltaría una regla.
+
+| Extensión | Función |
+|---|---|
+| `bash-guard` | En el bucle principal, rechaza leer y buscar ficheros de un repositorio con bash |
+| `block-stop` | Tras tres bloqueos seguidos o tres llamadas idénticas, manda al agente parar y preguntar al usuario |
+| `credentials-guard` | Rechaza leer `~/.zshrc`, que guarda credenciales, también en los subagentes |
+| `git-guard` | Rechaza las órdenes git que pierden trabajo, como `stash`, `reset --hard` o `push --force`, también en los subagentes |
+| `main-loop-guard` | En el bucle principal, manda el código a un `worker` y la lectura a un `explorer` o un `researcher` |
+| `review-guard` | En el bucle principal, rechaza publicar un cambio sin un `verifier` que pasa y un mensaje posterior del usuario |
+
+### Conversación
+
+Cuidan lo que el agente escribe, lo que lee y lo que cuesta mantener la sesión.
+
+| Extensión | Función |
+|---|---|
+| `cache-retention` | En el bucle principal, caché de prompt de 1 hora. Los subagentes usan la de 5 minutos. Un `PI_CACHE_RETENTION` propio se respeta |
+| `feedback-reminder` | Fija cómo escribe el agente al usuario y lo recuerda en cada mensaje |
+| `inline-skills` | Invoca skills con `/skill:nombre` en mitad del mensaje |
+| `plain-spanish` | Revisa frases, párrafos y puntos y coma de lo que escribe el agente. `/ase off` lo desactiva |
+| `result-cap` | Recorta los resultados largos de subagente antes de que llenen el contexto del bucle principal |
+| `work-state` | Apunta cada evento de la sesión en un registro y, tras compactar el contexto, devuelve un resumen |
+
+### Subagentes y modelos
+
 | Extensión | Función |
 |---|---|
 | `advisor` | `/advisor`: el agente consulta a un modelo más capaz en los pasos decisivos |
-| `bash-guard` | En el bucle principal, rechaza leer y buscar ficheros de un repositorio con bash |
-| `cache-retention` | En el bucle principal, caché de prompt de 1 hora. Los subagentes usan la de 5 minutos. Un `PI_CACHE_RETENTION` propio se respeta |
-| `credentials-guard` | Rechaza leer `~/.zshrc`, que guarda credenciales, también en los subagentes |
-| `feedback-reminder` | Fija cómo escribe el agente al usuario y lo recuerda en cada mensaje |
-| `inline-skills` | Invoca skills con `/skill:nombre` en mitad del mensaje |
-| `main-loop-guard` | En el bucle principal, manda el código a un `worker` y la lectura a un `explorer` o un `researcher` |
-| `orca-liveness` | Avisa a Orca de que quedan subagentes en segundo plano, para que no apague pi |
-| `plain-spanish` | Revisa frases, párrafos y puntos y coma de lo que escribe el agente. `/ase off` lo desactiva |
-| `review-guard` | En el bucle principal, rechaza publicar un cambio sin un `verifier` que pasa y un mensaje posterior del usuario |
 | `subagent-models` | `/subagent-models`: modelo y razonamiento de cada subagente |
+
+### Anfitrión
+
+Adaptan pi a la aplicación que lo ejecuta. Fuera de ella no hacen nada.
+
+| Extensión | Función |
+|---|---|
+| `_t3-threads` | Dentro de T3 Code, cada subagente corre en su propio hilo, con el modelo y el razonamiento de su rol |
+| `orca-liveness` | Avisa a Orca de que quedan subagentes en segundo plano, para que no apague pi |
+
+`shared/` no es una extensión. Guarda el código que importan las demás.
 
 ## Ficheros de cada usuario
 
@@ -68,12 +102,41 @@ Siguen en `~/.pi/agent`, fuera de este repositorio.
 | `advisor.json` | Lo que guarda la extensión `advisor` |
 | `subagent-models.json` | Solo las entradas que cambian respecto del común. `/subagent-models` lo escribe así |
 
-## Cambios en la configuración común
+## Desarrollo
 
-El clon que gestiona pi no se edita, porque pi lo reinicia y lo limpia al actualizarse. Se trabaja en
-un clon propio y se publica con `git push`. Los paquetes se gestionan con `packages.sh`, que ejecuta
-npm en el clon y regenera el manifiesto `pi` de `package.json`:
+El clon que gestiona pi, en `~/.pi/agent/git/github.com/mvicentdev/pi-config`, no se edita. `pi update` hace
+`git fetch`, `git reset --hard` al commit remoto y `git clean -fdx`, así que borra lo no publicado.
+
+Se trabaja en otro clon, `~/src/pi-config`, con la identidad de GitHub `mvicentdev`:
 
 ```bash
-./packages.sh install pi-btw
+git clone https://github.com/mvicentdev/pi-config.git ~/src/pi-config
+cd ~/src/pi-config
+git config user.name mvicentdev
+git config user.email 142339502+mvicentdev@users.noreply.github.com
+npm ci
+npm test
 ```
+
+`npm test` ejecuta todas las pruebas. Necesita pi instalado, porque algunas cargan sus módulos desde `npm root -g`.
+
+Cada cambio va en un worktree propio, que comparte los módulos del clon:
+
+```bash
+git worktree add ~/src/pi-config-wt/<nombre> -b <rama>
+ln -s ~/src/pi-config/node_modules ~/src/pi-config-wt/<nombre>/node_modules
+```
+
+Antes de fusionar, la rama se prueba sin tocar tu `~/.pi/agent`. Una evaluación usa un directorio de agente
+desechable. Una sola extensión se prueba con `pi -ne -e`:
+
+```bash
+python3 evals/tasks/run.py run --rules ~/src/pi-config-wt/<nombre> …
+pi -ne -e ~/src/pi-config-wt/<nombre>/extensions/<extensión>/index.ts --no-session -p "…"
+```
+
+Para publicar, el título del commit sigue Conventional Commits. Se fusiona la rama en `main` y se hace
+`git push`. Cada máquina recibe el cambio al actualizar, como explica la sección Instalación.
+
+Los paquetes de terceros se añaden con `./packages.sh install <paquete>`, nunca con `npm` directamente.
+Regenera el manifiesto `pi` de `package.json`.

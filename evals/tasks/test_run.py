@@ -533,6 +533,27 @@ class Table(unittest.TestCase):
         self.assertLessEqual(max(map(len, run.report(data).splitlines())), 100)
 
 
+class Compare(unittest.TestCase):
+    def test_the_report_ends_its_table_with_the_mean_pass_rate_of_each_configuration(self):
+        data = (rows("installed", "t", True, True) + rows("HEAD", "t", True, False)
+                + rows("installed", "u", False) + rows("HEAD", "u", None))
+        self.assertEqual(run.report(data).splitlines()[3].split(), ["mean", "50%", "50%"])
+
+    def test_two_files_give_the_passes_of_each_task_their_difference_and_the_mean(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        for name, data in (("a", rows("old", "t", True) + rows("installed", "t", True, False, None) + rows("installed", "u", True)),
+                           ("b", rows("installed", "t", True, True, True, False) + rows("installed", "u", False))):
+            put(os.path.join(d, name), "".join(json.dumps(r) + "\n" for r in data))
+        out = run.compare(os.path.join(d, "a"), os.path.join(d, "b"))
+        self.assertEqual([line.split() for line in out.splitlines()],
+                         [["task", "A", "B", "B", "-", "A"], ["t", "1/2", "3/4", "+25%"],
+                          ["u", "1/1", "0/1", "-100%"], ["mean", "75%", "38%", "-38%"]])
+        p = subprocess.run([sys.executable, RUN, "compare", os.path.join(d, "a"), os.path.join(d, "b")],
+                           capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, out))
+
+
 class Comparison(unittest.TestCase):
     def test_sign_test_matches_hand_values(self):
         for better, worse, p in ((5, 0, 0.0625), (6, 0, 0.03125), (4, 1, 0.375), (1, 4, 0.375), (0, 0, 1), (3, 3, 1)):
@@ -756,6 +777,39 @@ class RunOnce(unittest.TestCase):
         self.assertIn("\nHEAD+m against installed: better on 0 tasks, worse on 0, equal on 1, sign test p = 1\n",
                       stdout)
         self.assertRegex(stdout, r"\ninstalled +0\.75 +\d+\.\d +3\.0 +1\.0 +3\.0\nHEAD\+m +0\.75 +\d+\.\d +3\.0 +1\.0 +3\.0\n")
+
+    def baseline(self, nested=False):
+        """A rules checkout of its own, bare or inside an agent directory, that opens with other rules."""
+        top = os.path.join(self.root, "baseline")
+        package = os.path.join(top, run.PACKAGE) if nested else top
+        put(os.path.join(package, "AGENTS.md"), "baseline rules\n")
+        for args in (("init", "-q"), ("add", "-A"), ("commit", "-q", "-m", "base")):
+            run.git(package, *args)
+        return top
+
+    def test_rules_runs_the_candidate_with_the_rules_of_a_repo_or_an_agent_directory(self):
+        for nested in (False, True):
+            put(os.path.join(self.log, "rules"), "")
+            top = self.baseline(nested)
+            _, rows = self.cli("--rules", top, "--pin-model", "m", "-k", "1")
+            self.assertEqual([r["config"] for r in rows], ["installed", "baseline"])
+            self.assertEqual(self.log_of("rules").splitlines(), ["m installed rules", "m baseline rules"])
+            shutil.rmtree(top)
+
+    def test_pin_model_gives_every_run_the_model_and_model_overrides_it_for_the_candidate(self):
+        _, rows = self.cli("--pin-model", "m", "-k", "1")
+        self.assertEqual(self.log_of("rules").splitlines(), ["m installed rules"])
+        self.cli("--pin-model", "m", "--model", "n", "-k", "1")
+        self.assertEqual(self.log_of("rules").splitlines()[1:], ["m installed rules", "n installed rules"])
+
+    def test_repeat_is_k_and_the_rows_number_the_runs_of_a_variant(self):
+        _, rows = self.cli("--repeat", "3")
+        self.assertEqual([r["run"] for r in rows], [1, 2, 3])
+
+    def test_rules_and_ref_exclude_each_other_and_rules_must_exist(self):
+        for extra in (["--rules", self.root + "/none"], ["--rules", self.root, "--ref", "HEAD"]):
+            p = subprocess.run([sys.executable, RUN, "run", *extra], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 2, extra)
 
     def test_a_model_alone_runs_the_installed_rules_with_it(self):
         _, rows = self.cli("--model", "m", "-k", "1")

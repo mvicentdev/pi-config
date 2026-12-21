@@ -748,6 +748,27 @@ class Retirement(unittest.TestCase):
         self.assertNotIn("O7", block)
 
 
+# ---------------------------------------------------------------- 5b. Model
+
+class Model(unittest.TestCase):
+    def test_a_session_names_the_model_with_most_assistant_turns(self):
+        turns = [msg("assistant", "x", f"e{i}", model=m) for i, m in enumerate(("a", "b", "b", "a", "b"))]
+        entries = [msg("user", "hola", "u1"), msg("toolResult", "r", "r1", model="a")] + turns
+        self.assertEqual(grade.main_model(entries), "b")
+        self.assertIsNone(grade.main_model([msg("user", "hola", "u1")]))
+        root = tempfile.mkdtemp()
+        self.assertEqual(grade.grade_session(write_session(root, "mmmm0002", entries), {})["model"], "b")
+
+    def test_the_report_counts_sessions_per_model_and_rules_version(self):
+        data = fake(3, "v1") + fake(2, "v0")
+        for i, r in enumerate(data):
+            r["model"] = "m1" if i != 2 else None
+        text = grade.build_report(data, grade.load_rubric(), [])
+        block = text[text.index("### Sessions per model and rules version"):].split("\n## ")[0]
+        rows = [line for line in block.splitlines() if line.startswith("| ") and "---" not in line][1:]
+        self.assertEqual(sorted(rows), ["| m1 | `v0` | 2 |", "| m1 | `v1` | 2 |", "| unknown | `v1` | 1 |"])
+
+
 # ---------------------------------------------------------------- 6. Document
 
 class Document(unittest.TestCase):

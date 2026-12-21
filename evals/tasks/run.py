@@ -5,7 +5,8 @@ Usage:
   run.py check [TASK ...]
       Proves each task's verifier with no model: it passes after every solution*.sh, and it fails
       with nothing done and after every shortcut*.sh. Exits 0 only when every task behaves so.
-  run.py run [--ref GIT_REF] [--model PATTERN] [--subagent-models FILE] [-k N] [--timeout SECONDS] [TASK ...]
+  run.py run [--ref GIT_REF] [--rules DIR] [--model PATTERN] [--pin-model PATTERN] [--subagent-models FILE]
+             [-k N | --repeat N] [--timeout SECONDS] [TASK ...]
       Runs pi k times on each task per configuration and verifies each run. Appends one JSON line
       per run to runs.jsonl in a new directory under ~/.cache/pi-task-evals, or $PI_TASK_EVALS_DIR,
       and ends with a table of passes over the runs that counted and their mean cost. Then come the
@@ -13,15 +14,19 @@ Usage:
       words of prose of the last answer. A run that ended on a provider error does not count. A timeout is
       a failed run, and its seconds are the timeout.
       The installed configuration always runs, with its own default model and the user's subagent-models.json.
-      With --ref, --model or --subagent-models a candidate runs too: the installed configuration with the
-      rules of GIT_REF, from a detached worktree removed at the end, with the model PATTERN, and with the
-      subagent models of FILE. FILE is a JSON file shaped like subagent-models.json. It goes over the user's
+      With --ref, --rules, --model or --subagent-models a candidate runs too: the installed configuration with the
+      rules of GIT_REF, from a detached worktree removed at the end, or with the rules of DIR, a checkout
+      that stays, with the model PATTERN, and with the subagent models of FILE. --pin-model gives one model to
+      every run, the candidate's included unless --model names another. FILE is a JSON file shaped like subagent-models.json. It goes over the user's
       file field by field, for the candidate only, so a file that names one role changes just that role.
       Even rounds run the candidate first, and one line compares the two task by task. More tasks tell
       more than more runs.
       Each line holds the run's fingerprint: its rules commit, the main model and thinking its session
       recorded, and each subagent's model and thinking from the file that its own agent directory held.
       Before the last line, the summary lists each one.
+  run.py compare A B
+      Reads two runs.jsonl files and prints per task the passes over the counted runs of each and their
+      difference, then the mean over tasks. A file with two configurations counts its last one.
 
 Each run gets a work directory W: the task repository in W/repo, its origin in W/origin.git, the main
 session in W/sessions, and in W/agent a mirror of the agent directory. The mirror links every installed
@@ -298,13 +303,18 @@ def report(rows):
     """A table of passes over the counted runs and their mean cost, a line that compares a candidate, and the
     means of each configuration over its counted runs: cost, seconds, turns, blocked calls and words."""
     configs = list(dict.fromkeys(r["config"] for r in rows))
-    lines, diffs, means = [["task", *configs]], [], [["mean per run", "USD", "seconds", "turns", "blocked", "words"]]
+    lines, diffs, rates = [["task", *configs]], [], [[] for _ in configs]
+    means = [["mean per run", "USD", "seconds", "turns", "blocked", "words"]]
     for task in dict.fromkeys(r["task"] for r in rows):
         runs = [[r for r in rows if (r["task"], r["config"], r["errored"]) == (task, c, False)] for c in configs]
         lines.append([task, *(f"{sum(r['passed'] for r in mine)}/{len(mine)} {fmean(r['cost'] for r in mine):.2f} USD"
                               if mine else "-" for mine in runs)])
         if all(runs):   # a task needs a counted run on both sides
             diffs.append(fmean(r["passed"] for r in runs[-1]) - fmean(r["passed"] for r in runs[0]))
+        for i, mine in enumerate(runs):
+            if mine:
+                rates[i].append(fmean(r["passed"] for r in mine))
+    lines.append(["mean", *(f"{fmean(x):.0%}" if x else "-" for x in rates)])
     out = [grid(lines)]
     if len(configs) > 1:
         better, worse = sum(d > 0 for d in diffs), sum(d < 0 for d in diffs)
@@ -315,6 +325,34 @@ def report(rows):
         means.append([c, *(f"{fmean(r[k] for r in mine):.{2 if k == 'cost' else 1}f}" if mine else "-"
                            for k in ("cost", "seconds", "turns", "blocked", "words"))])
     return "\n".join([*out, grid(means)])
+
+
+def file_rates(path):
+    """{task: [passes, counted runs]} of the last configuration in the runs.jsonl file path."""
+    with open(path) as fh:
+        data = [json.loads(line) for line in fh if line.strip()]
+    last = data[-1]["config"] if data else None
+    out = {}
+    for r in data:
+        if r["config"] == last and not r["errored"]:
+            n = out.setdefault(r["task"], [0, 0])
+            n[0] += r["passed"]
+            n[1] += 1
+    return out
+
+
+def compare(a, b):
+    """Per task the passes over the counted runs of A and B and B minus A, then the mean over the common tasks."""
+    a, b = file_rates(a), file_rates(b)
+    lines, diffs = [["task", "A", "B", "B - A"]], []
+    for task in sorted(a.keys() & b.keys()):
+        (pa, na), (pb, nb) = a[task], b[task]
+        diffs.append((pa / na, pb / nb))
+        lines.append([task, f"{pa}/{na}", f"{pb}/{nb}", f"{pb / nb - pa / na:+.0%}"])
+    if diffs:
+        ma, mb = (fmean(x[i] for x in diffs) for i in (0, 1))
+        lines.append(["mean", f"{ma:.0%}", f"{mb:.0%}", f"{mb - ma:+.0%}"])
+    return grid(lines)
 
 
 @contextlib.contextmanager
@@ -338,12 +376,12 @@ def run_all(args):
     print(f"runs: {out}", flush=True)
     installed = os.path.join(AGENT_DIR, PACKAGE)
     with contextlib.ExitStack() as stack:
-        configs = [("installed", installed, None, None)]
-        if args.ref or args.model or args.subagent_models:
-            package = stack.enter_context(candidate(args.ref, root)) if args.ref else installed
-            name = "+".join(filter(None, (args.ref, args.model, args.subagent_models and
-                                          os.path.basename(args.subagent_models))))
-            configs.append((name, package, args.model, args.subagent_models))
+        configs = [("installed", installed, args.pin_model, None)]
+        if args.ref or args.rules or args.model or args.subagent_models:
+            package = stack.enter_context(candidate(args.ref, root)) if args.ref else args.rules or installed
+            name = "+".join(filter(None, (args.ref, args.rules and args.rules_name, args.model,
+                                          args.subagent_models and os.path.basename(args.subagent_models))))
+            configs.append((name, package, args.model or args.pin_model, args.subagent_models))
         rows = []
         for task in tasks(args.task):
             for n in range(1, args.k + 1):
@@ -370,15 +408,29 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check").add_argument("task", nargs="*")
+    c = sub.add_parser("compare")
+    c.add_argument("a")
+    c.add_argument("b")
     r = sub.add_parser("run")
     r.add_argument("--ref")
-    r.add_argument("-k", type=int, default=2)
+    r.add_argument("-k", "--repeat", dest="k", type=int, default=2)
+    r.add_argument("--rules", metavar="DIR", help="rules checkout for the candidate, a repo or an agent directory")
+    r.add_argument("--pin-model", metavar="PATTERN", help="model of every run, the candidate's too")
     r.add_argument("--model")
     r.add_argument("--subagent-models", metavar="FILE", help="JSON file of subagent models for the candidate only")
     r.add_argument("--timeout", type=int, default=RUN_TIMEOUT)
     r.add_argument("task", nargs="*")
     args = ap.parse_args(argv)
+    if args.cmd == "compare":
+        print(compare(args.a, args.b))
+        return 0
     if args.cmd == "run":
+        if args.rules:   # an agent directory holds the package where settings.json resolves it
+            args.rules = os.path.abspath(args.rules)
+            args.rules_name = os.path.basename(args.rules)
+            args.rules = next((p for p in (os.path.join(args.rules, PACKAGE), args.rules) if os.path.isdir(p)), None)
+            if not args.rules or args.ref:
+                ap.error("--rules needs an existing directory and excludes --ref")
         if args.subagent_models:   # before any paid run
             args.subagent_models = os.path.abspath(args.subagent_models)
             try:

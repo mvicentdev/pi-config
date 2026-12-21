@@ -137,6 +137,8 @@ export function sessionHistory(entries: any[], cwd: string, agentDir: string, ho
 }
 
 const WEB_TOOLS = new Set(["web_search", "fetch_content", "source_check", "get_search_content"]);
+// webReason bloquea estas dos con cualquier entrada: el bucle principal no las ve (hideBlocked). Las otras dos pasan con URL o responseId.
+export const ALWAYS_BLOCKED = ["web_search", "source_check"];
 
 // fetch_content pasa si cada URL pedida está escrita tal cual en un mensaje del usuario, como el fichero nombrado.
 // get_search_content pasa si su responseId salió de un fetch_content. Si no, solo lo reúne un `researcher`.

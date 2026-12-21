@@ -474,3 +474,20 @@ test("con bash-guard en cualquier orden de carga, el prompt lleva todas las lín
 	const original = PI_PROMPT.split("\n");
 	assert.equal(lines.filter((line, index) => line !== original[index]).length, starts.length);
 });
+
+test("el bucle principal no ve web_search ni source_check, y un fallo al ocultarlas no rompe nada", () => {
+	let active = ["read", "web_search", "fetch_content", "source_check", "get_search_content"];
+	const handlers = new Map();
+	const pi = { on: (name: string, handler: unknown) => handlers.set(name, handler), getActiveTools: () => active, setActiveTools: (names: string[]) => (active = names) };
+	mainLoopGuard(pi as never, paths);
+	handlers.get("session_start")({}, {});
+	assert.deepEqual(active, ["read", "fetch_content", "get_search_content"]);
+	handlers.get("before_agent_start")({ systemPrompt: "" }, {});
+	assert.deepEqual(active, ["read", "fetch_content", "get_search_content"]);
+	const broken = { on: pi.on, getActiveTools: () => { throw new Error("sin API"); } };
+	handlers.clear();
+	mainLoopGuard(broken as never, paths);
+	assert.doesNotThrow(() => handlers.get("session_start")({}, {}));
+	// El bloqueo sigue de respaldo si el modelo las llama.
+	assert.deepEqual(toolCall()({ toolName: "source_check", input: { claim: "x" } }, withSession()), { block: true, reason: WEB_REASON });
+});

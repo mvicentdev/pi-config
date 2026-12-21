@@ -17,7 +17,7 @@
 import { type ExtensionAPI, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { injected } from "../shared/injected.ts";
 import { isT3Child } from "../shared/t3.ts";
-import { announce, DEFAULT_SCRATCH, prepareLaunch, SKILL_BLOCK, sessionHistory, toolCallReason } from "./guard.ts";
+import { ALWAYS_BLOCKED, announce, DEFAULT_SCRATCH, prepareLaunch, SKILL_BLOCK, sessionHistory, toolCallReason } from "./guard.ts";
 
 export interface GuardPaths {
 	agentDir?: string;
@@ -27,9 +27,19 @@ export interface GuardPaths {
 export default function mainLoopGuard(pi: ExtensionAPI, paths: GuardPaths = {}) {
 	// Un hilo hijo de T3 Code es el subagente: no es el bucle principal.
 	if (isT3Child()) return;
+	// El modelo no ve las herramientas que el guard siempre bloquea. El bloqueo de tool_call queda de respaldo.
+	// Un fallo aquí no debe romper el arranque: esta extensión la carga el agente en vivo.
+	const hideBlocked = () => {
+		try {
+			const active = pi.getActiveTools();
+			if (active.some((name) => ALWAYS_BLOCKED.includes(name))) pi.setActiveTools(active.filter((name) => !ALWAYS_BLOCKED.includes(name)));
+		} catch {}
+	};
+	pi.on("session_start", hideBlocked);
 	// El agente se enteraba del límite al recibir el rechazo. Ahora lo lee antes de su primera llamada.
 	// Va en las líneas de read, grep y find, y en la regla que mandaba usarlas directo.
 	pi.on("before_agent_start", (event) => {
+		hideBlocked();
 		const systemPrompt = announce(event.systemPrompt);
 		return systemPrompt === undefined ? undefined : { systemPrompt };
 	});

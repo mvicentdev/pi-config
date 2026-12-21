@@ -43,6 +43,34 @@ def report(*extra):
     return p, text
 
 
+class FakeRepo:
+    """A throwaway git repository whose commits carry the dates the test gives."""
+    def __init__(self):
+        self.dir = tempfile.mkdtemp()
+        self.env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                        GIT_COMMITTER_EMAIL="t@t")
+        self.git("init", "-q", "-b", "main")
+        self.n = 0
+
+    def git(self, *args, date=None):
+        env = dict(self.env, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date) if date else self.env
+        return subprocess.run(["git", "-C", self.dir, *args], check=True, env=env, capture_output=True,
+                              text=True).stdout.strip()
+
+    def commit(self, path, date, message=None):
+        os.makedirs(os.path.dirname(os.path.join(self.dir, path)), exist_ok=True)
+        self.n += 1
+        put(os.path.join(self.dir, path), f"{self.n}\n", "a")
+        self.git("add", "-A")
+        self.git("commit", "-qm", message or date, date=date)
+        return self.git("rev-parse", "HEAD")
+
+    def merge(self, branch, date):
+        self.git("merge", "-q", "--no-ff", "-m", "merge " + branch, branch, date=date)
+        return self.git("rev-parse", "HEAD")
+
+
+
 def rubric():
     return {e["id"]: e for e in grade.load_rubric()}
 
@@ -362,26 +390,75 @@ class Measures(unittest.TestCase):
         self.assertEqual(a["A15"]["answer"], "yes")
         self.assertEqual(self.lookups(("read", dict(path="AGENTS.md")))["A15"]["answer"], "n.a.")
 
-    def test_rules_version_is_the_last_commit_before_the_start_that_touched_the_rules(self):
-        d = tempfile.mkdtemp()
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-                   GIT_COMMITTER_EMAIL="t@t")
-
-        def commit(path, date):
-            os.makedirs(os.path.dirname(os.path.join(d, path)) or d, exist_ok=True)
-            put(os.path.join(d, path), date + "\n", "a")
-            subprocess.run(["git", "-C", d, "add", "-A"], check=True, env=env)
-            subprocess.run(["git", "-C", d, "commit", "-qm", date], check=True,
-                           env=dict(env, GIT_AUTHOR_DATE=date, GIT_COMMITTER_DATE=date))
-            return subprocess.run(["git", "-C", d, "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
-                                  check=True).stdout.strip()
-        subprocess.run(["git", "init", "-q", d], check=True)
-        first = commit("AGENTS.md", "2026-11-01T00:00:00Z")
-        commit("extensions/x.ts", "2026-11-10T00:00:00Z")
-        second = commit("docs/WORKFLOW.md", "2026-11-21T00:00:00Z")
-        versions = grade.rules_commits(d)
-        self.assertEqual(grade.rules_version("2026-11-20T10:00:00.000Z", versions), first)
+    def test_rules_version_is_the_last_commit_before_the_start_that_touched_what_the_agent_runs(self):
+        r = FakeRepo()
+        first = r.commit("AGENTS.md", "2026-11-01T00:00:00Z")
+        r.commit("evals/flow/x.py", "2026-11-05T00:00:00Z")
+        ext = r.commit("extensions/x.ts", "2026-11-10T00:00:00Z")
+        second = r.commit("docs/WORKFLOW.md", "2026-11-21T00:00:00Z")
+        versions = grade.rules_commits(r.dir)
+        self.assertEqual([h for _, h in versions], [second, ext, first])        # newest first, evals ignored
+        self.assertEqual(grade.rules_version("2026-11-20T10:00:00.000Z", versions), ext)
         self.assertEqual(grade.rules_version("2026-11-22T10:00:00.000Z", versions), second)
+        self.assertIsNone(grade.rules_version("2026-10-01T00:00:00Z", versions))
+
+    def test_rules_version_follows_what_main_received_and_breaks_same_second_ties_by_history(self):
+        r = FakeRepo()
+        base = r.commit("AGENTS.md", "2026-11-01T00:00:00Z")
+        r.git("checkout", "-q", "-b", "feat")
+        r.commit("extensions/a.ts", "2026-11-02T00:00:00Z")
+        r.git("checkout", "-q", "-")
+        merge = r.merge("feat", "2026-11-03T00:00:00Z")
+        later = r.commit("docs/A.md", "2026-11-03T00:00:00Z")                   # same second as the merge
+        versions = grade.rules_commits(r.dir)
+        self.assertEqual([h for _, h in versions], [later, merge, base])
+        self.assertEqual(grade.rules_version("2026-11-02T12:00:00Z", versions), base)  # branch work not live yet
+        self.assertEqual(grade.rules_version("2026-11-03T00:00:01Z", versions), later)
+
+    def test_reverts_within_seven_days_are_found_by_hash_quoted_subject_or_scope(self):
+        r = FakeRepo()
+        a = r.commit("docs/A.md", "2026-11-01T00:00:00Z", "feat(alpha): one")
+        r.commit("docs/A.md", "2026-11-02T00:00:00Z", "Revert \"feat(alpha): one\"")
+        b = r.commit("docs/B.md", "2026-11-10T00:00:00Z", "feat(beta): two")
+        r.commit("docs/B.md", "2026-11-11T00:00:00Z", "revert(beta): drop two")
+        c = r.commit("docs/C.md", "2026-11-20T00:00:00Z", "feat(gamma): three")
+        r.commit("docs/C.md", "2026-11-21T00:00:00Z", "revert: three\n\nThis reverts commit " + c + ".")
+        d = r.commit("docs/D.md", "2026-11-25T00:00:00Z", "feat(delta): four")
+        r.commit("docs/D.md", "2026-12-04T00:00:00Z", "Revert \"feat(delta): four\"")   # after 9 days
+        e = r.commit("docs/E.md", "2026-12-05T00:00:00Z", "feat(eps): five")
+        versions = grade.rules_commits(r.dir)
+        found = grade.rules_reverts(r.dir, versions)
+        self.assertTrue(found[a] and found[b] and found[c])
+        self.assertIsNone(found[d])
+        self.assertIsNone(found[e])
+
+    def test_revert_inside_the_merge_is_iteration_but_a_later_revert_on_main_counts(self):
+        r = FakeRepo()
+        r.commit("AGENTS.md", "2026-11-01T00:00:00Z")
+        r.git("checkout", "-q", "-b", "feat")
+        r.commit("extensions/a.ts", "2026-11-02T00:00:00Z", "fix(guard): a")
+        r.commit("extensions/a.ts", "2026-11-02T01:00:00Z", "revert(guard): a")
+        r.git("checkout", "-q", "-")
+        merge = r.merge("feat", "2026-11-03T00:00:00Z")
+        self.assertIsNone(grade.rules_reverts(r.dir, grade.rules_commits(r.dir))[merge])
+        late = r.commit("extensions/a.ts", "2026-11-04T00:00:00Z", "revert(guard): drop it again")
+        self.assertEqual(grade.rules_reverts(r.dir, grade.rules_commits(r.dir))[merge], late)
+
+    def test_report_lists_versions_newest_first_with_dates_and_the_revert_estimate(self):
+        r = FakeRepo()                                   # the fixture sessions start on 11-20 and 11-27
+        r.commit("AGENTS.md", "2026-11-01T00:00:00Z")
+        first = r.commit("docs/A.md", "2026-11-20T00:00:00Z", "feat(a): x")
+        second = r.commit("docs/A.md", "2026-11-26T00:00:00Z", "revert(a): x")
+        newest = r.commit("docs/B.md", "2026-11-28T00:00:00Z", "feat(b): y")
+        p, text = report("--rules-repo", r.dir)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        rows = [l for l in text.split("### Per rules version")[1].splitlines() if l.startswith("| `")]
+        self.assertTrue(rows[0].startswith(f"| `{second[:7]}` (2026-11-26) | 1 |"), rows[0])
+        self.assertTrue(rows[1].startswith(f"| `{first[:7]}` (2026-11-20)"), rows[1])
+        est = text[text.index("### Rules commits, estimates"):].split("\n\n")[1].splitlines()
+        self.assertIn("Reverted within 7 days", est[0])
+        self.assertTrue(est[2].startswith(f"| `{newest[:7]}` | 2026-11-28 | 0 |"), est[2])   # no session, still listed
+        self.assertTrue(est[4].startswith(f"| `{first[:7]}` | 2026-11-20 | 1 | yes (`{second[:7]}`)"), est[4])
 
     def test_report_opens_with_measures_per_version_and_week(self):
         p, text = report()

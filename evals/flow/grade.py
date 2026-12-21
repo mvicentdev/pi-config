@@ -824,25 +824,76 @@ def parse_ts(ts):
     return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(datetime.timezone.utc)
 
 
-def rules_commits(repo):
-    """Commits that touched AGENTS.md or docs/, oldest first, as (UTC datetime, short hash)."""
+def git_out(repo, *args):
     try:
-        txt = subprocess.run(["git", "-C", repo, "log", "--format=%h %cI", "--", "AGENTS.md", "docs/"],
-                             capture_output=True, text=True, check=True).stdout
+        return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout
     except (OSError, subprocess.CalledProcessError):
-        return []
-    rows = [(parse_ts(d), h) for h, d in (line.split() for line in txt.splitlines() if line.strip())]
-    return sorted(rows)
+        return ""
+
+
+def rules_ref(repo):
+    return "main" if git_out(repo, "rev-parse", "--verify", "-q", "main") else "HEAD"
+
+
+def rules_commits(repo):
+    """What the live agent ran, newest first, as (UTC datetime, hash).
+
+    The live agent loads this whole repository (rules, agents, extensions), so a version is any commit that
+    changed it, evals aside. Only the first-parent line of main counts: a branch is live when main merges it.
+    The log order breaks ties between commits of the same second.
+    """
+    txt = git_out(repo, "log", "--first-parent", "--format=%H %cI", rules_ref(repo), "--", ".", ":(exclude)evals")
+    return [(parse_ts(d), h) for h, d in (line.split() for line in txt.splitlines() if line.strip())]
 
 
 def rules_version(start, versions):
-    best = None
     if start:
         t = parse_ts(start)
-        for d, h in versions:
-            if d <= t:
-                best = h
-    return best
+        return next((h for d, h in versions if d <= t), None)
+    return None
+
+
+REVERT_HASH = re.compile(r"This reverts commit ([0-9a-f]{40})")
+REVERT_QUOTED = re.compile(r'^Revert "(.+)"')
+REVERT_SCOPE = re.compile(r"^revert\(([^)]+)\)", re.I)
+SCOPE = re.compile(r"^(?!revert)\w+\(([^)]+)\)", re.I)
+
+
+def rules_reverts(repo, versions, days=7):
+    """For each version hash, the hash of a revert of its commits within `days`, or None. An estimate.
+
+    Only a revert that main gets after the version counts: one inside the version's own merge is iteration.
+    A revert is a body with "This reverts commit <hash>", a subject Revert "<subject>", or revert(scope):
+    which targets the latest earlier commit of the same scope. A merge version owns the commits it merged.
+    """
+    rows = []     # (date, hash, subject, body), oldest first
+    for rec in git_out(repo, "log", "--format=%H%x1f%cI%x1f%s%x1f%b%x1e", "--all").split("\x1e"):
+        if rec.strip():
+            h, d, subject, body = (rec.strip() + "\x1f").split("\x1f", 3)
+            rows.append((parse_ts(d), h, subject, body))
+    rows.sort(key=lambda r: r[0])
+    date = {h: d for d, h, _, _ in rows}
+    reverted = {}          # target hash -> [(date, hash)] of its reverts
+    for i, (d, h, subject, body) in enumerate(rows):
+        quoted, scope = REVERT_QUOTED.match(subject), REVERT_SCOPE.match(subject)
+        found = REVERT_HASH.search(body)
+        if found:
+            target = found.group(1)
+        elif quoted:
+            target = next((x[1] for x in reversed(rows[:i]) if x[2] == quoted.group(1)), None)
+        elif scope:
+            target = next((x[1] for x in reversed(rows[:i])
+                           if (m := SCOPE.match(x[2])) and m.group(1) == scope.group(1)), None)
+        else:
+            continue
+        if target in date:
+            reverted.setdefault(target, []).append((d, h))
+    window, out, ref = datetime.timedelta(days=days), {}, rules_ref(repo)
+    for _, v in versions:
+        members = git_out(repo, "rev-list", v, "--not", v + "^1").split() or [v]
+        later = set(git_out(repo, "rev-list", ref, "--not", v).split())     # on main, after the version
+        out[v] = next((h for x in members for d, h in reverted.get(x, []) if h in later and d - date[x] <= window), None)
+    return out
 
 
 # ---------------------------------------------------------------- sessions in scope
@@ -1052,13 +1103,33 @@ def rule_table(rs, entries, source):
     return lines
 
 
-def build_report(results, rubric, scope_lines):
+def rules_commit_table(results, versions, reverts, used, days=7, now=None):
+    """Each rules commit from the newest down to the oldest one that has sessions, with a revert estimate."""
+    keep = [i for i, (_, h) in enumerate(versions) if h in used]
+    if not keep:
+        return []
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    lines = ["### Rules commits, estimates", "",
+             f"| Rules version | Commit date | Sessions | Reverted within {days} days |", "|---|---|---|---|"]
+    for d, h in versions[:max(keep) + 1]:
+        if reverts.get(h):
+            verdict = f"yes (`{reverts[h][:7]}`)"
+        else:
+            verdict = "no" if now - d >= datetime.timedelta(days=days) else "not yet, the window is open"
+        lines.append(f"| `{h[:7]}` | {d:%Y-%m-%d} | {sum(r['rules'] == h for r in results)} | {verdict} |")
+    lines += ["", f"The revert check reads `git log`: a `This reverts commit` line, a `Revert \"subject\"` subject or a",
+              f"`revert(scope):` subject that hits the latest earlier commit of that scope, within {days} days.",
+              "A merge version owns the commits it merged. It is an estimate: a manual undo with no such mark is missed.", ""]
+    return lines
+
+
+def build_report(results, rubric, scope_lines, versions=(), reverts=None):
     by_id = {e["id"]: e for e in rubric}
     lines = ["# Flow grade report", "",
              "It grades how the agents followed the rule documents, never the quality of the code.", ""]
     lines += scope_lines + ["", "## Outcome measures", "",
-                            "Each cell is the mean per session. The rules version of a session is the last commit before its",
-                            "start that touched `AGENTS.md` or `docs/`. Weeks are ISO weeks of the session start in UTC.",
+                            "Each cell is the mean per session. The rules version of a session is the last commit on main before its",
+                            "start that changed what the live agent runs, everything but `evals/`. Weeks are ISO weeks of the start in UTC.",
                             "Corrections the user asked for is a heuristic without a hand check. It counts a user message",
                             "after a worker report that a resume of that worker follows, or a new worker named a correction.",
                             "Subagent cost sums the subagent session files, found by the `parentSession` of their header",
@@ -1070,12 +1141,14 @@ def build_report(results, rubric, scope_lines):
                             "A user stop is a reply cut off by the user. A bypass is a read that the read ban or the bash guard blocked,",
                             "followed within 3 calls no guard blocked by a successful bash command that reads a file of the",
                             "same name. After the read ban, a read tool call counts too. Edits and launches are none.", ""]
-    order = []
-    for r in sorted(results, key=lambda r: r["start"]):
-        if r["rules"] not in order:
-            order.append(r["rules"])
+    dates = {h: d for d, h in versions}
+    known = [h for _, h in versions]
+    used = {r["rules"] for r in results}
+    order = sorted(used - {None}, key=lambda h: known.index(h) if h in known else len(known))   # newest first
+    order += [None] * (None in used)
+    label = lambda v: f"`{v[:7]}` ({dates[v]:%Y-%m-%d})" if v in dates else f"`{v}`" if v else "none"
     outs = tuple((k, label, False) for k, label in OUTCOMES)
-    groups = (("Rules version", "Per rules version", [(f"`{v}`" if v else "none", [r for r in results if r["rules"] == v]) for v in order]),
+    groups = (("Rules version", "Per rules version", [(label(v), [r for r in results if r["rules"] == v]) for v in order]),
               ("Week", "Per week", [(w, [r for r in results if r["week"] == w]) for w in sorted({r["week"] for r in results})]))
     for first, title, rows in groups:
         for suffix, cols in (("", MEASURES), (", estimates", outs)):
@@ -1085,7 +1158,7 @@ def build_report(results, rubric, scope_lines):
             if first == "Week":
                 lines.append(measure_row("All sessions", results, cols))
             lines.append("")
-    lines.pop()
+    lines += rules_commit_table(results, versions, reverts or {}, used)
 
     lines += ["", "## Script rules", "",
               "Pass rate is yes over yes plus no. A heuristic check reads patterns in the session, an exact one reads a field.",
@@ -1109,9 +1182,9 @@ def build_report(results, rubric, scope_lines):
               "A rule always followed or always broken has no variation, so its effect is unknown. It is listed apart.",
               "A rule that a hook could impose is listed when it is broken in more than half of the sessions it applies to.",
               f"A rules version with fewer than {MIN_SESSIONS} sessions names none.", ""]
-    for v in reversed(order):
+    for v in order:
         rs = [r for r in results if r["rules"] == v]
-        lines += [f"### Rules version `{v or 'none'}` ({len(rs)} session{'' if len(rs) == 1 else 's'})", ""]
+        lines += [f"### Rules version `{(v or 'none')[:7]}` ({len(rs)} session{'' if len(rs) == 1 else 's'})", ""]
         if len(rs) < MIN_SESSIONS:
             lines += [f"The sample is too small: {len(rs)} sessions, {MIN_SESSIONS} needed. No candidate is named.", ""]
             continue
@@ -1190,6 +1263,7 @@ def main(argv):
         cutoff = (now - datetime.timedelta(days=args.days)).replace(hour=0, minute=0, second=0, microsecond=0)
     paths, skipped = scope(args.sessions, cutoff, args.exclude, set(t3[0]) | set(t3[1]))
     versions = rules_commits(args.rules_repo)
+    reverts = rules_reverts(args.rules_repo, versions)
     results = []
     for p in paths:
         r = grade_session(p, children)
@@ -1207,7 +1281,7 @@ def main(argv):
                                                          if unused else ".")]
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w") as fh:
-        fh.write(build_report(results, rubric, scope_lines))
+        fh.write(build_report(results, rubric, scope_lines, versions, reverts))
     print(f"graded {len(results)} sessions -> {args.out}")
     return 0
 

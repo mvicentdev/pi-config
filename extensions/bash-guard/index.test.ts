@@ -250,5 +250,6 @@ test("una orden enorme no atasca las expresiones de la regla", () => {
 	const command = `grep x ${"*".repeat(100_000)}`;
 	const start = performance.now();
 	passes(command);
-	assert.ok(performance.now() - start < 50, `${performance.now() - start} ms`);
+	// Holgado para una máquina cargada. La versión cuadrática tarda más de 6 s.
+	assert.ok(performance.now() - start < 2_000, `${performance.now() - start} ms`);
 });

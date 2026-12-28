@@ -124,6 +124,9 @@ const TOKEN = /(?<![^\s;&|()])#[^\n]*|(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[<>]&|&>|
 const PREFIX = /^(\w+=.*|if|then|elif|else|do|while|until|time|command|g?timeout|-.*|\d+(\.\d+)?[smhd]?|!|\{)$/;
 // `-r` o `-R`, sueltas o agrupadas. Tras una letra que toma valor (`-e`, `-A`), el resto de la palabra es ese valor.
 const RECURSIVE = /^(-[^-efmABCdD]*[rR]|--(dereference-)?recursive$)/;
+const NUMBER = /^\d+$/;
+// Opciones cuyo valor es la palabra siguiente. Un `-e` suelto lo trata `operands`.
+const TAKES_VALUE = /^(-[^-]*[mABCdD]|-[^-]+e|--(max-count|after-context|before-context|context))$/;
 
 // Un fichero cuenta por su tamaño. Un árbol, o lo que no existe, si el grep es recursivo y alcanza el historial.
 function isSlowTarget(path: string, recursive: boolean, inRepo: (path: string) => boolean): boolean {
@@ -137,15 +140,26 @@ function isSlowTarget(path: string, recursive: boolean, inRepo: (path: string) =
 // Tras una tubería, un grep sin ficheros filtra y no recorre nada.
 export function slowSearch(command: string, cwd: string, inRepo: (path: string) => boolean = insideRepository): boolean {
 	const source = stripHeredocs(command.replace(/\\\n/g, " ")).replace(/`([^`]*)`/g, "$$($1)");
-	const outer: string[] = [];
+	const outer: { cwd: string; words: string[]; piped: boolean }[] = [];
 	let words: string[] = [];
 	let piped = false;
-	for (const [token] of `${source}\n`.matchAll(TOKEN)) {
+	let closed = -1;
+	for (const { 0: token, index } of `${source}\n`.matchAll(TOKEN)) {
 		if (token.startsWith("#")) continue;
 		if (!/^([;&|()\n]|&&|\|\|)$/.test(token)) {
 			// La palabra como la recibe la orden. Entre comillas, `-…` y `<…` no son opción ni redirección.
 			const word = token.replace(/'([^']*)'|"((?:\\.|[^"\\])*)"|\\(.)/g, "$1$2$3").replace(/^\$(HOME\b|\{HOME\})/, "~");
-			words.push(/^['"](-|\d*[<>])/.test(token) ? "''" : word);
+			const argument = /^['"](-|\d*[<>])/.test(token) ? "''" : word;
+			// Lo pegado al `)` de un `$(…)` es parte de la misma palabra.
+			if (index === closed && words.length) words[words.length - 1] += argument;
+			else words.push(argument);
+			continue;
+		}
+		// `$(…)` va dentro de una orden, que sigue al cerrarse.
+		if (token === "(" && words.at(-1)?.endsWith("$")) {
+			outer.push({ cwd, words, piped });
+			words = [];
+			piped = false;
 			continue;
 		}
 		while (words.length && PREFIX.test(words[0])) words.shift();
@@ -153,16 +167,22 @@ export function slowSearch(command: string, cwd: string, inRepo: (path: string) 
 		if (name === "cd" && !piped) cwd = changeDirectory(cwd, words);
 		if (name === "grep" || name === "egrep") {
 			const recursive = words.some((word) => RECURSIVE.test(word));
-			const named = operands(name, words);
+			// `operands` descarta los números. Uno que no es el valor de una opción es aquí el patrón o una ruta.
+			const args = words.filter((word, i) => !NUMBER.test(word) || !TAKES_VALUE.test(words[i - 1] ?? ""));
+			const named = operands(name, args.map((word) => (NUMBER.test(word) ? `./${word}` : word)));
 			// De una ruta que empieza por variable, o relativa tras un `cd` a una, no se sabe dónde está.
 			const known = (!named.length && recursive && !piped ? ["."] : named).map(expandHome).filter((path) => !path.startsWith("$") && (isAbsolute(path) || !cwd.includes("/$")));
 			const slow = known.some((path) => isSlowTarget(resolve(cwd, path), recursive, inRepo));
 			if (slow) return (process.env.PATH ?? "").split(delimiter).some((dir) => !!dir && existsSync(join(dir, "rg")));
 		}
-		if (token === "(") outer.push(cwd);
-		else if (token === ")") cwd = outer.pop() ?? cwd; // Un `cd` entre paréntesis no sale de ellos.
 		piped = token === "|" || (piped && token === "\n" && !name);
 		words = [];
+		if (token === "(") outer.push({ cwd, words: [], piped: false });
+		else if (token === ")") {
+			// Un `cd` entre paréntesis no sale de ellos.
+			({ cwd, words, piped } = outer.pop() ?? { cwd, words, piped });
+			closed = index + 1;
+		}
 	}
 	return false;
 }
@@ -170,7 +190,8 @@ export function slowSearch(command: string, cwd: string, inRepo: (path: string) 
 const SLOW_SEARCH_REASON = [
 	"Blocked before running: no part of this command ran. This `grep` searches the session history or a file of 50 MB or more; rg is many times faster.",
 	"Run it as `rg -uuu <pattern> <paths>`: `-uuu` searches ignored, hidden and binary files, as grep does.",
-	"Drop -r, -E and -h (in rg they mean something else; --no-filename replaces -h) and use -g for --include. rg takes extended syntax: write `a|b`, not `a\\|b`, and a literal `(` as `\\(` or pass -F.",
+	"Drop -r, -E, -h and -I (in rg they mean something else; --no-filename replaces -h) and use -g for --include.",
+	"rg takes extended syntax: `|`, `{n,m}`, `+`, `?` and `( )` are operators without a backslash, and a backslash makes them literal.",
 ].join(" ");
 
 export const slowSearchBlock = (command: string, cwd: string) => (slowSearch(command, cwd) ? { block: true, reason: SLOW_SEARCH_REASON } : undefined);

@@ -161,6 +161,25 @@ test("ve el grep en un subshell, tras if, tras timeout y partido en dos líneas"
 	blocksSearch("grep \\\n  -r Foo ~");
 });
 
+test("un patrón numérico o de `$(…)` es el patrón, no una ruta", () => {
+	blocksSearch("grep -rl 429 ~/.pi/agent/sessions");
+	blocksSearch("grep -c 429 big.jsonl");
+	blocksSearch("grep -rn -C 2 404 ~");
+	blocksSearch("grep -rn $(cat p) ~");
+	blocksSearch("grep -c $(cat p) big.jsonl");
+	passes("cd ~ && grep -rn 404 /tmp/x");
+	passes("cd ~ && grep -rn $(cat p) /tmp/x");
+	passes("cd ~ && grep -rn `cat p` /tmp/x");
+	passes("git log | grep -r $(cat p)", "/");
+	// El número de una opción no es el patrón ni una ruta.
+	const history = join(homedir(), ".claude/projects");
+	passes("grep -r -A 3 Foo /tmp/x", history);
+	passes("grep -rm 5 Foo /tmp/x", history);
+	passes("grep -r --max-count 5 Foo /tmp/x", history);
+	passes("grep -rne 404 /tmp/x", history);
+	passes("grep -rn -e 404 /tmp/x", history);
+});
+
 test("bloquea un grep sobre un fichero de 50 MB o más sin leerlo", () => {
 	blocksSearch("grep -c Foo big.jsonl");
 	blocksSearch(`grep -a -o -E '.{0,200}(a|b).{0,200}' ${outside}/big.jsonl`);
@@ -222,10 +241,8 @@ test("el aviso de la búsqueda lenta dice cómo escribirla en rg", () => {
 	const { reason } = search("git status && grep -r Foo ~");
 	assert.match(reason, /^Blocked before running: no part of this command ran\. /);
 	assert.match(reason, /`rg -uuu <pattern> <paths>`: `-uuu` searches ignored, hidden and binary files, as grep does/);
-	assert.match(reason, /Drop -r, -E and -h/);
-	assert.match(reason, /--no-filename/);
-	assert.match(reason, /`a\|b`, not `a\\\|b`/);
-	assert.match(reason, /`\\\(` or pass -F/);
+	assert.match(reason, /Drop -r, -E, -h and -I \(in rg they mean something else; --no-filename replaces -h\)/);
+	assert.match(reason, /`\|`, `\{n,m\}`, `\+`, `\?` and `\( \)` are operators without a backslash, and a backslash makes them literal\./);
 	assert.doesNotMatch(reason, /-L\b/);
 });
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -105,7 +105,8 @@ mkdirSync(outside);
 mkdirSync(bin);
 writeFileSync(join(bin, "rg"), "");
 writeFileSync(join(outside, "small.txt"), "Foo\n");
-for (const [file, size] of [["big.jsonl", 50 * MB], ["under.jsonl", 50 * MB - 1]] as const) {
+mkdirSync(join(outside, "with space"));
+for (const [file, size] of [["big.jsonl", 50 * MB], ["under.jsonl", 50 * MB - 1], ["with space/big.jsonl", 50 * MB]] as const) {
 	writeFileSync(join(outside, file), "");
 	truncateSync(join(outside, file), size);
 	chmodSync(join(outside, file), 0);
@@ -122,26 +123,42 @@ function search(command: string, cwd = outside, path = bin) {
 }
 const passes = (command: string, cwd?: string) => assert.equal(search(command, cwd), undefined, command);
 function blocksSearch(command: string, cwd?: string) {
-	const result = search(command, cwd);
-	assert.equal(result?.block, true, command);
-	assert.match(result.reason, /`rg -uu <pattern> <paths>`/, command);
-	assert.match(result.reason, /`-uu` includes ignored and hidden files, as grep does/, command);
-	assert.match(result.reason, /write alternation as `a\|b`, not `a\\\|b`/, command);
+	assert.equal(search(command, cwd)?.block, true, command);
 }
 
-test("bloquea un grep recursivo fuera de un repositorio y pide rg -uu", () => {
-	blocksSearch(`grep -rl childThreadId ${outside}`);
-	blocksSearch("grep -r Foo .");
-	blocksSearch("grep -R Foo");
-	blocksSearch("grep -rn --include=*.jsonl 'a|b' . 2>/dev/null | head -5");
-	blocksSearch("LC_ALL=C egrep -i --recursive Foo .");
-	blocksSearch("ls; /usr/bin/grep --dereference-recursive Foo . | wc -l");
-	blocksSearch(`cd ${outside} && grep -c -r Foo .`, ctx.cwd);
-	blocksSearch("echo $(grep -rl Foo .)");
-	blocksSearch("grep -rl Foo $HOME/");
-	blocksSearch(`grep -rl Foo ${outside}/$name`);
-	blocksSearch("grep -rl Foo *");
-	blocksSearch("grep -rl Foo /Applications/T3*.app/Contents");
+test("bloquea un grep recursivo que alcanza el historial de sesiones", () => {
+	blocksSearch("grep -rl childThreadId ~/.pi/agent/sessions");
+	blocksSearch("grep -r Foo ~/.claude/projects/x");
+	blocksSearch("grep -R Foo ~/.codex/sessions/");
+	blocksSearch("grep -r Foo ~/.pi/agent/sessions/*ad-studio*");
+	blocksSearch("grep -rn Foo ~/.pi/agent");
+	blocksSearch("grep -rn Foo ~");
+	blocksSearch("grep -r Foo / 2>/dev/null | head -5");
+	blocksSearch("LC_ALL=C egrep -i --recursive Foo $HOME/.pi");
+	blocksSearch("ls; /usr/bin/grep --dereference-recursive Foo ${HOME} | wc -l");
+	blocksSearch("cd ~/.pi/agent && grep -rl Foo .");
+	blocksSearch("cd $HOME/.pi/agent/sessions && grep -rl Foo");
+	blocksSearch("echo $(grep -rl Foo ~/.claude)");
+	blocksSearch("echo `grep -rl Foo ~/.claude`");
+});
+
+test("una ruta literal entre comillas cuenta como sin ellas", () => {
+	blocksSearch('grep -r Foo "$HOME/.pi/agent/sessions"');
+	blocksSearch(`grep -rn 'a b|c' '${homedir()}/.claude/projects'`);
+	blocksSearch('grep -rl -e "<testcase" "${HOME}"');
+	blocksSearch('cd "$HOME/.pi" && grep -r Foo .');
+	blocksSearch('grep -c Foo "big.jsonl"');
+	blocksSearch(`grep -c 'a b' "${outside}/with space/big.jsonl"`);
+});
+
+test("ve el grep en un subshell, tras if, tras timeout y partido en dos líneas", () => {
+	blocksSearch("(grep -r Foo ~)");
+	blocksSearch("(cd ~/.pi && grep -r Foo .)");
+	blocksSearch("if grep -r Foo ~; then echo; fi");
+	blocksSearch("while ! grep -rq Foo ~/.pi; do sleep 1; done");
+	blocksSearch("timeout 60 grep -r Foo ~");
+	blocksSearch("timeout -k 5 60s grep -c Foo big.jsonl");
+	blocksSearch("grep \\\n  -r Foo ~");
 });
 
 test("bloquea un grep sobre un fichero de 50 MB o más sin leerlo", () => {
@@ -160,32 +177,40 @@ test("deja pasar la búsqueda que no es lenta", () => {
 	passes("grep -c Foo missing.txt");
 	passes("ps aux | grep -i node");
 	passes("cat big.jsonl | grep -m 1 Foo");
-	passes("git log | grep -E 'fix|feat' | head");
+	passes("git log | grep -E 'fix|feat' |\n  grep -r Foo", "/");
 	passes('ssh host "grep -r Foo /var/log"');
 	passes("ssh host grep -r Foo /var/log");
 	passes("docker exec api grep -r Foo /app");
 	passes("docker compose exec -T api sh -c 'grep -r Foo .'");
-	passes("rg -uu Foo .");
+	passes("rg -uu Foo ~");
 	passes("rg Foo big.jsonl");
-	passes("git commit -m 'drop grep -r Foo .'");
-	passes("python3 - <<'E'\ngrep -r Foo .\nE\necho ok");
-	// Un dispositivo no es un árbol, y de una ruta que empieza por variable o cadena no se sabe dónde está.
+	passes("git commit -m 'drop grep -r Foo ~'");
+	passes("python3 - <<'E'\ngrep -r Foo ~\nE\necho ok");
+	passes("ls # don't grep -r Foo ~");
+});
+
+test("un grep recursivo que no alcanza el historial pasa", () => {
+	passes("grep -r Foo .");
+	passes("grep -rn Foo node_modules /tmp ~/apps/work/ad-studio/vault");
+	passes("grep -r Foo ~/.pi/agent/extensions ~/.pi/agent/sessions-old");
+	passes("grep -rn Foo ~/.pi/agent/*.json");
 	passes('grep -rn "" /dev/null');
-	// Un glob con extensión nombra ficheros, no un árbol.
-	passes("grep -rn Foo *.txt");
-	passes("grep -rniE Foo out/*.txt docs/meta-*.md");
-	passes('W=/x/wt; cd $W; grep -rn route .');
-	passes('cd "$W" && grep -rn route src');
+	// Lo que la orden clona todavía no existe.
+	passes("git clone u /tmp/newclone && grep -r Foo /tmp/newclone/src");
+	// El `cd` de un subshell no sale de él.
+	passes("(cd ~/.pi) && grep -r Foo .");
+	// De una ruta que empieza por una variable o una sustitución no se sabe dónde está.
+	passes('cd "$W" && grep -rn route .');
 	passes('grep -rn route "$W/src" ${W}/docs');
-	passes("cd $(npm root -g)/pi && grep -rn tool_call dist");
-	passes('grep -n Foo -r $(dirname "$F")/..');
-	passes("grep -rl Foo `npm root -g`");
-	// Dentro de un repositorio manda la regla de siempre, que deja pasar los recuentos.
-	passes("grep -r Foo . | wc -l", ctx.cwd);
+	passes("cd $(npm root -g)/pi && grep -rn tool_call dist", homedir());
+	passes('grep -n Foo -r $(dirname "$F")/..', homedir());
+	// Otra máquina.
+	passes('ssh h <<"END-X"\ngrep -r x /var\nEND-X');
+	passes("ssh h ls \\; grep -r x /var");
 });
 
 test("sin rg en el PATH no bloquea nada nuevo", () => {
-	for (const command of ["grep -r Foo .", "grep -c Foo big.jsonl"]) {
+	for (const command of ["grep -r Foo ~", "grep -c Foo big.jsonl"]) {
 		assert.equal(search(command, outside, outside), undefined, command);
 		assert.equal(search(command, outside, ""), undefined, command);
 		assert.equal(search(command, outside, `${outside}:${bin}`)?.block, true, command);
@@ -193,6 +218,20 @@ test("sin rg en el PATH no bloquea nada nuevo", () => {
 	assert.match(search("cat src/App.ts", ctx.cwd, outside).reason, /`cat` is not run through bash/);
 });
 
-test("el aviso de la búsqueda lenta dice que no corrió ninguna parte", () => {
-	assert.match(search("git status && grep -r Foo .").reason, /^Blocked before running: no part of this command ran\. /);
+test("el aviso de la búsqueda lenta dice cómo escribirla en rg", () => {
+	const { reason } = search("git status && grep -r Foo ~");
+	assert.match(reason, /^Blocked before running: no part of this command ran\. /);
+	assert.match(reason, /`rg -uuu <pattern> <paths>`: `-uuu` searches ignored, hidden and binary files, as grep does/);
+	assert.match(reason, /Drop -r, -E and -h/);
+	assert.match(reason, /--no-filename/);
+	assert.match(reason, /`a\|b`, not `a\\\|b`/);
+	assert.match(reason, /`\\\(` or pass -F/);
+	assert.doesNotMatch(reason, /-L\b/);
+});
+
+test("una orden enorme no atasca las expresiones de la regla", () => {
+	const command = `grep x ${"*".repeat(100_000)}`;
+	const start = performance.now();
+	passes(command);
+	assert.ok(performance.now() - start < 50, `${performance.now() - start} ms`);
 });

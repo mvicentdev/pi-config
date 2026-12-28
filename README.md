@@ -33,7 +33,7 @@ pi carga como paquete lo que la tabla marca así. El script enlaza en `~/.pi/age
 | `subagent-models.json` | Modelo y razonamiento de cada subagente por proveedor | Paquete |
 | `extensions/` | Extensiones propias, que indexa la sección siguiente | Paquete |
 | `vendor/pi-subagents/` | Copia propia de `@tintinweb/pi-subagents` 0.19.0 (MIT), que se cambia aquí | Paquete |
-| `skills/` | `find-docs`, `recap` y `research` | Paquete |
+| `skills/` | `find-docs` y `research` | Paquete |
 | `package.json`, `.npmrc` | Paquetes de terceros que carga pi y opciones de npm | Paquete |
 | `evals/` | Evaluaciones de cómo siguen los agentes las instrucciones | No se carga |
 | `install.sh`, `packages.sh` | Instalar la configuración y gestionar sus paquetes de terceros | No se carga |

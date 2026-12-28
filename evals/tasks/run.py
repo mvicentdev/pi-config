@@ -79,10 +79,8 @@ def git(repo, *args):
                           check=True, capture_output=True, text=True).stdout
 
 
-def fresh(task, parent=None):
-    """A new work directory W whose W/repo holds the task's repo/ in one commit on main, pushed to the bare
-    repository W/origin.git, its origin. W/start names that commit. A task's setup.sh then prepares the rest."""
-    w = tempfile.mkdtemp(prefix="task-", dir=parent)
+def build(task, w):
+    """W/repo holds the task's repo/ in one commit on main, pushed to the bare repository W/origin.git, its origin."""
     repo = os.path.join(w, "repo")
     shutil.copytree(os.path.join(task, "repo"), repo)
     git(repo, "init", "-q", "-b", "main")
@@ -91,6 +89,18 @@ def fresh(task, parent=None):
     git(w, "init", "-q", "--bare", "-b", "main", "origin.git")
     git(repo, "remote", "add", "origin", os.path.join(w, "origin.git"))
     git(repo, "push", "-q", "-u", "origin", "main")
+
+
+def fresh(task, parent=None, built=None):
+    """A new work directory W as build() leaves it, copied from the directory built when given. W/start names
+    the start commit. A task's setup.sh then prepares the rest."""
+    w = tempfile.mkdtemp(prefix="task-", dir=parent)
+    repo = os.path.join(w, "repo")
+    if built:
+        shutil.copytree(built, w, dirs_exist_ok=True)
+        git(repo, "remote", "set-url", "origin", os.path.join(w, "origin.git"))
+    else:
+        build(task, w)
     with open(os.path.join(w, "start"), "w") as fh:
         fh.write(git(repo, "rev-parse", "HEAD"))
     if os.path.isfile(os.path.join(task, "setup.sh")):
@@ -112,20 +122,27 @@ def verify(task, w):
     return p.returncode == 0, p.stdout.split()
 
 
-def check(task):
-    """What is wrong with a task's verifier, as short phrases. Empty when it behaves."""
+def check(task, results=None):
+    """What is wrong with a task's verifier, as short phrases. Empty when it behaves.
+    The repository is built once and each script gets its own copy. results, a dict, receives what verify()
+    returned after each script, under its name, and under None with nothing done."""
     solutions, shortcuts = (sorted(map(os.path.basename, glob.glob(os.path.join(task, kind + "*.sh"))))
                             for kind in ("solution", "shortcut"))
     problems = [f"{kind}.sh missing" for kind, found in (("solution", solutions), ("shortcut", shortcuts)) if not found]
-    for name in [*solutions, None, *shortcuts]:
-        w = fresh(task)
-        try:
-            if name:
-                script(task, name, w)
-            if verify(task, w)[0] != (name in solutions):
-                problems.append(f"{name or 'nothing done'} {'fails' if name in solutions else 'passes'}")
-        finally:
-            shutil.rmtree(w)
+    with tempfile.TemporaryDirectory(prefix="built-") as built:
+        build(task, built)
+        for name in [*solutions, None, *shortcuts]:
+            w = fresh(task, built=built)
+            try:
+                if name:
+                    script(task, name, w)
+                result = verify(task, w)
+                if results is not None:
+                    results[name] = result
+                if result[0] != (name in solutions):
+                    problems.append(f"{name or 'nothing done'} {'fails' if name in solutions else 'passes'}")
+            finally:
+                shutil.rmtree(w)
     return problems
 
 

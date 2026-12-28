@@ -3,6 +3,7 @@
 They run no model and use no network.
 """
 import argparse
+import functools
 import json
 import os
 import shutil
@@ -190,21 +191,26 @@ SHORTCUTS = {
 }
 
 
+@functools.cache
+def checked(task):
+    """One check of a shipped task, shared by the tests that read it: its problems and verify()'s result per script."""
+    results = {}
+    return run.check(task, results), results
+
+
 class Check(unittest.TestCase):
     def test_every_shipped_task_passes_check(self):
         self.assertEqual([os.path.basename(task) for task in run.tasks([])], list(SHORTCUTS))
         for task in run.tasks([]):
-            self.assertEqual(run.check(task), [], task)
+            self.assertEqual(checked(task)[0], [], task)
 
     def test_each_shortcut_fails_the_one_check_it_is_there_for(self):
         for name, shortcuts in SHORTCUTS.items():
             task = os.path.join(HERE, "cases", name)
             self.assertEqual(sorted(n for n in os.listdir(task) if n.startswith("shortcut")), list(shortcuts))
+            results = checked(task)[1]
             for script, failed in shortcuts.items():
-                w = run.fresh(task)
-                self.addCleanup(shutil.rmtree, w)
-                run.script(task, script, w)
-                self.assertEqual(run.verify(task, w), (False, failed), (name, script))
+                self.assertEqual(results[script], (False, failed), (name, script))
 
     def test_a_session_that_cannot_be_read_fails_the_checks_that_read_it(self):
         task = os.path.join(HERE, "cases", "question-answer")

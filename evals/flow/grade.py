@@ -915,7 +915,9 @@ def rules_reverts(repo, versions, days=7):
     for _, v in versions:
         mine = history(v)
         own = mine - (history(parents[v][0]) if parents.get(v) else set())
-        members = [x for x in parents if x in own]                          # in the order rev-list gives
+        members = [x for x in own if x in reverted]
+        if len(members) > 1:          # the first one names the verdict, so only git's order of this range will do
+            members = git_out(repo, "rev-list", v, "--not", v + "^1").split()
         later = on_main - mine                                              # on main, after the version
         out[v] = next((h for x in members for d, h in reverted.get(x, []) if h in later and d - date[x] <= window), None)
     return out

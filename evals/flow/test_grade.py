@@ -444,6 +444,20 @@ class Measures(unittest.TestCase):
         late = r.commit("extensions/a.ts", "2026-11-04T00:00:00Z", "revert(guard): drop it again")
         self.assertEqual(grade.rules_reverts(r.dir, grade.rules_commits(r.dir))[merge], late)
 
+    def test_two_reverted_commits_of_one_version_are_read_in_the_order_git_lists_that_version(self):
+        r = FakeRepo()
+        r.commit("AGENTS.md", "2026-11-01T00:00:00Z")
+        r.git("checkout", "-q", "-b", "feat")
+        parent = r.commit("docs/A.md", "2026-11-02T00:00:00Z")
+        child = r.commit("docs/B.md", "2026-11-02T00:00:00Z")                    # same second as its parent
+        r.git("checkout", "-q", "main")
+        merge = r.merge("feat", "2026-11-03T00:00:00Z")
+        r.git("branch", "-q", "-d", "feat")
+        r.git("branch", "mid", parent)          # a ref here makes `rev-list --all` list the parent before the child
+        r.commit("docs/A.md", "2026-11-04T00:00:00Z", f"undo a\n\nThis reverts commit {parent}.")
+        of_child = r.commit("docs/B.md", "2026-11-05T00:00:00Z", f"undo b\n\nThis reverts commit {child}.")
+        self.assertEqual(grade.rules_reverts(r.dir, grade.rules_commits(r.dir))[merge], of_child)
+
     def test_report_lists_versions_newest_first_with_dates_and_the_revert_estimate(self):
         r = FakeRepo()                                   # the fixture sessions start on 11-20 and 11-27
         r.commit("AGENTS.md", "2026-11-01T00:00:00Z")

@@ -126,6 +126,7 @@ function blocksSearch(command: string, cwd?: string) {
 	assert.equal(result?.block, true, command);
 	assert.match(result.reason, /`rg -uu <pattern> <paths>`/, command);
 	assert.match(result.reason, /`-uu` includes ignored and hidden files, as grep does/, command);
+	assert.match(result.reason, /write alternation as `a\|b`, not `a\\\|b`/, command);
 }
 
 test("bloquea un grep recursivo fuera de un repositorio y pide rg -uu", () => {
@@ -139,6 +140,8 @@ test("bloquea un grep recursivo fuera de un repositorio y pide rg -uu", () => {
 	blocksSearch("echo $(grep -rl Foo .)");
 	blocksSearch("grep -rl Foo $HOME/");
 	blocksSearch(`grep -rl Foo ${outside}/$name`);
+	blocksSearch("grep -rl Foo *");
+	blocksSearch("grep -rl Foo /Applications/T3*.app/Contents");
 });
 
 test("bloquea un grep sobre un fichero de 50 MB o más sin leerlo", () => {
@@ -168,10 +171,15 @@ test("deja pasar la búsqueda que no es lenta", () => {
 	passes("python3 - <<'E'\ngrep -r Foo .\nE\necho ok");
 	// Un dispositivo no es un árbol, y de una ruta que empieza por variable o cadena no se sabe dónde está.
 	passes('grep -rn "" /dev/null');
+	// Un glob con extensión nombra ficheros, no un árbol.
+	passes("grep -rn Foo *.txt");
+	passes("grep -rniE Foo out/*.txt docs/meta-*.md");
 	passes('W=/x/wt; cd $W; grep -rn route .');
 	passes('cd "$W" && grep -rn route src');
 	passes('grep -rn route "$W/src" ${W}/docs');
 	passes("cd $(npm root -g)/pi && grep -rn tool_call dist");
+	passes('grep -n Foo -r $(dirname "$F")/..');
+	passes("grep -rl Foo `npm root -g`");
 	// Dentro de un repositorio manda la regla de siempre, que deja pasar los recuentos.
 	passes("grep -r Foo . | wc -l", ctx.cwd);
 });

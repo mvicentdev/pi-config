@@ -124,8 +124,11 @@ const LARGE_FILE = 50 * 1024 * 1024;
 
 const onPath = (name: string) => (process.env.PATH ?? "").split(delimiter).some((dir) => !!dir && existsSync(join(dir, name)));
 
-// Solo mira el tamaño. Lo que no existe cuenta solo en un grep recursivo.
+const FILE_GLOB = /[*?[][^/]*\.\w+$/;
+
+// Solo mira el tamaño. Lo que no existe cuenta solo en un grep recursivo, salvo un glob de ficheros.
 function isSlowTarget(path: string, recursive: boolean): boolean {
+	if (FILE_GLOB.test(path)) return false;
 	try {
 		const stats = statSync(path);
 		return stats.isFile() ? stats.size >= LARGE_FILE : recursive && stats.isDirectory();
@@ -143,8 +146,8 @@ function searchTarget(path: string, cwd: string): string | null {
 
 // Lo de dentro de un repositorio lo decide fileCommand. Tras una tubería, un grep sin ficheros filtra y no recorre nada.
 export function slowSearch(command: string, cwd: string, inRepo: (path: string) => boolean = insideRepository): boolean {
-	// `cd $(…)` queda como `cd` a una variable, y no como `cd` al HOME.
-	for (const segment of commandSegments(command.replace(/\bcd +(?=\$\(|`)/g, "cd $_;"))) {
+	// Una sustitución parte el tramo. En su sitio queda una variable: de ese destino no se sabe nada, y no es `.` ni el HOME.
+	for (const segment of commandSegments(command.replace(/(?<=[ \t])(?=\$\(|`)/g, "$_;"))) {
 		for (const [position, simple] of segment.split("|").entries()) {
 			const words = commandWords(simple);
 			const name = words[0]?.replace(/^.*\//, "") ?? "";
@@ -168,6 +171,7 @@ const SLOW_SEARCH_REASON = [
 	"Blocked before running: no part of this command ran. This `grep` searches a directory tree or a file of 50 MB or more outside a repository, where rg is many times faster.",
 	"Run it as `rg -uu <pattern> <paths>`: `-uu` includes ignored and hidden files, as grep does.",
 	"rg is recursive by default, so drop -r (its -r replaces text). Use -g for --include, and -L to follow symlinks as -R does.",
+	"In rg, write alternation as `a|b`, not `a\\|b`.",
 ].join(" ");
 
 export const slowSearchBlock = (command: string, cwd: string) => (slowSearch(command, cwd) ? { block: true, reason: SLOW_SEARCH_REASON } : undefined);

@@ -51,7 +51,7 @@ Impiden al agente lo que perdería trabajo, llenaría el contexto o saltaría un
 
 | Extensión | Función |
 |---|---|
-| `bash-guard` | En el bucle principal, rechaza leer y buscar ficheros de un repositorio con bash, y un `sleep` de 60 s o más fuera de un bucle |
+| `bash-guard` | En el bucle principal, rechaza leer y buscar ficheros de un repositorio con bash, y un `sleep` de 60 s o más fuera de un bucle. Fuera de un repositorio, rechaza un `grep` recursivo del historial de sesiones y un `grep` de un fichero de 50 MB o más |
 | `block-stop` | Tras tres bloqueos seguidos o tres llamadas idénticas, manda al agente parar y preguntar al usuario |
 | `credentials-guard` | Rechaza leer `~/.zshrc`, que guarda credenciales, también en los subagentes |
 | `git-guard` | Rechaza las órdenes git que pierden trabajo, como `stash`, `reset --hard` o `push --force`, también en los subagentes |

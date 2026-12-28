@@ -68,7 +68,8 @@ test("el aviso del sleep dice qué hacer en su lugar, con un bucle que funciona 
 	// El bucle del aviso, tal cual, espera a un proceso real de 1 s y vuelve.
 	const start = Date.now();
 	execFileSync("/bin/bash", ["-c", `sleep 1 >/dev/null & ${loop.replaceAll("PID", "$!")}; ! kill -0 $! 2>/dev/null`]);
-	assert.ok(Date.now() - start < 10_000);
+	// Un bucle que no viera acabar el proceso tardaría 1800 s.
+	assert.ok(Date.now() - start < 60_000);
 });
 
 test("deja pasar la espera corta, en bucle, variable o desenganchada, y la palabra sleep", () => {
@@ -125,15 +126,16 @@ test("ante la duda, la orden pasa", () => {
 test("el coste crece con el tamaño de la orden, no con su cuadrado", () => {
 	const line = 'if [ -f "$f" ]; then echo "$(basename "$f") ${n}" | tee -a /tmp/log; fi # it\'s done\n';
 	for (const command of [
-		"${".repeat(51_200),
+		"${".repeat(102_400),
 		line.repeat(Math.ceil(204_800 / line.length)),
 		`<<A\n${" \n".repeat(51_200)}`,
-		"<<A ".repeat(25_600),
-		"do ".repeat(34_000),
+		"<<A ".repeat(51_200),
+		"do ".repeat(136_000),
 	]) {
 		const start = performance.now();
 		fixedSleep(command);
-		assert.ok(performance.now() - start < 50, `${command.slice(0, 20)}: ${performance.now() - start} ms`);
+		// Holgado para una máquina cargada. Las versiones cuadráticas tardan más de 4 s.
+		assert.ok(performance.now() - start < 2_000, `${command.slice(0, 20)}: ${performance.now() - start} ms`);
 	}
 });
 

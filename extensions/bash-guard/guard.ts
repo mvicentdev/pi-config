@@ -1,6 +1,6 @@
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 
 export const FILE_COMMANDS = new Set(["cat", "sed", "grep", "egrep", "rg", "find", "head", "tail"]);
 const KEYWORDS = new Set(["do", "then", "else", "time", "!", "{", "("]);
@@ -115,3 +115,59 @@ export function fileCommand(
 	}
 	return null;
 }
+
+// Un grep que recorre directorios o lee un fichero enorme tarda hasta minutos, y rg hace lo mismo en una fracción del tiempo.
+const GREPS = new Set(["grep", "egrep"]);
+// `-r` o `-R`, sueltas o agrupadas. Tras una letra que toma valor (`-e`, `-A`), el resto de la palabra es ese valor.
+const RECURSIVE = /^(-[^-efmABCdD]*[rR]|--(dereference-)?recursive$)/;
+const LARGE_FILE = 50 * 1024 * 1024;
+
+const onPath = (name: string) => (process.env.PATH ?? "").split(delimiter).some((dir) => !!dir && existsSync(join(dir, name)));
+
+// Solo mira el tamaño. Lo que no existe cuenta solo en un grep recursivo.
+function isSlowTarget(path: string, recursive: boolean): boolean {
+	try {
+		const stats = statSync(path);
+		return stats.isFile() ? stats.size >= LARGE_FILE : recursive && stats.isDirectory();
+	} catch {
+		return recursive;
+	}
+}
+
+// De una ruta que empieza por variable o cadena, o relativa tras un `cd` a una de ellas, no se sabe dónde está.
+function searchTarget(path: string, cwd: string): string | null {
+	const expanded = expandHome(path.replace(/^\$(HOME\b|\{HOME\})/, "~").replace(/\)+$/, ""));
+	if (/^(\$|'')/.test(expanded) || (!isAbsolute(expanded) && /\/(\$|'')/.test(cwd))) return null;
+	return resolve(cwd, expanded);
+}
+
+// Lo de dentro de un repositorio lo decide fileCommand. Tras una tubería, un grep sin ficheros filtra y no recorre nada.
+export function slowSearch(command: string, cwd: string, inRepo: (path: string) => boolean = insideRepository): boolean {
+	// `cd $(…)` queda como `cd` a una variable, y no como `cd` al HOME.
+	for (const segment of commandSegments(command.replace(/\bcd +(?=\$\(|`)/g, "cd $_;"))) {
+		for (const [position, simple] of segment.split("|").entries()) {
+			const words = commandWords(simple);
+			const name = words[0]?.replace(/^.*\//, "") ?? "";
+			const args = words.slice(1);
+			if (name === "cd" && !position) cwd = changeDirectory(cwd, args);
+			if (!GREPS.has(name)) continue;
+			const recursive = args.some((arg) => RECURSIVE.test(arg));
+			const named = operands(name, args);
+			const paths = !named.length && recursive && !position ? ["."] : named;
+			const slow = paths.some((path) => {
+				const target = searchTarget(path, cwd);
+				return target !== null && !inRepo(target) && isSlowTarget(target, recursive);
+			});
+			if (slow) return onPath("rg");
+		}
+	}
+	return false;
+}
+
+const SLOW_SEARCH_REASON = [
+	"Blocked before running: no part of this command ran. This `grep` searches a directory tree or a file of 50 MB or more outside a repository, where rg is many times faster.",
+	"Run it as `rg -uu <pattern> <paths>`: `-uu` includes ignored and hidden files, as grep does.",
+	"rg is recursive by default, so drop -r (its -r replaces text). Use -g for --include, and -L to follow symlinks as -R does.",
+].join(" ");
+
+export const slowSearchBlock = (command: string, cwd: string) => (slowSearch(command, cwd) ? { block: true, reason: SLOW_SEARCH_REASON } : undefined);

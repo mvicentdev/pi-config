@@ -1,11 +1,11 @@
 // Bloquea en bash leer ficheros de un repositorio: llenaba el contexto sin límite y cada llamada lo releía de la caché.
-// Fuera de un repositorio fff no indexa y la orden corre. El aviso dice que nada corrió, para que el agente no lo compruebe.
+// Fuera de un repositorio fff no indexa y la orden corre, salvo un grep lento. El aviso dice que nada corrió, para que el agente no lo compruebe.
 // El prompt pide rutas absolutas porque los `cd` a otra copia causaban la mayoría de los bloqueos.
 // Una orden que bloquea credentials-guard se le deja a él, para que su aviso no dependa del orden de carga.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { credentialsReason } from "../credentials-guard/credentials.ts";
 import { excludedInChild } from "../shared/t3.ts";
-import { blockReason, FILE_COMMANDS, fileCommand } from "./guard.ts";
+import { blockReason, FILE_COMMANDS, fileCommand, slowSearchBlock } from "./guard.ts";
 
 const DEFAULT_SNIPPET = "- bash: Execute bash commands (ls, grep, find, etc.)";
 // La lista sale de la que usa el guard para decidir, así que el prompt y el bloqueo no se separan.
@@ -28,7 +28,7 @@ export default function bashGuard(pi: ExtensionAPI) {
 		if (event.toolName !== "bash" || excludedInChild("bash-guard", ctx)) return undefined;
 		if (credentialsReason(String(event.input.command ?? ""))) return undefined;
 		const blocked = fileCommand(String(event.input.command ?? ""), ctx.cwd);
-		if (!blocked) return undefined;
+		if (!blocked) return slowSearchBlock(String(event.input.command ?? ""), ctx.cwd);
 		return { block: true, reason: blockReason(blocked, ctx.cwd) };
 	});
 }

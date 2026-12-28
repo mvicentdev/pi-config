@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
@@ -95,4 +95,96 @@ test("el prompt anuncia lo que el guard bloquea, con la herramienta que lo susti
 
 test("el prompt no cambia si pi no trae la línea de bash", () => {
 	assert.equal(handler("before_agent_start")({ systemPrompt: "otra cosa" }, ctx), undefined);
+});
+
+// Fuera de un repositorio: un fichero pequeño, dos dispersos en el umbral de 50 MB sin permiso de lectura y un rg de mentira en el PATH.
+const outside = join(root, "outside");
+const bin = join(root, "bin");
+const MB = 1024 * 1024;
+mkdirSync(outside);
+mkdirSync(bin);
+writeFileSync(join(bin, "rg"), "");
+writeFileSync(join(outside, "small.txt"), "Foo\n");
+for (const [file, size] of [["big.jsonl", 50 * MB], ["under.jsonl", 50 * MB - 1]] as const) {
+	writeFileSync(join(outside, file), "");
+	truncateSync(join(outside, file), size);
+	chmodSync(join(outside, file), 0);
+}
+
+function search(command: string, cwd = outside, path = bin) {
+	const before = process.env.PATH;
+	process.env.PATH = path;
+	try {
+		return toolCall()({ toolName: "bash", input: { command } }, { cwd });
+	} finally {
+		process.env.PATH = before;
+	}
+}
+const passes = (command: string, cwd?: string) => assert.equal(search(command, cwd), undefined, command);
+function blocksSearch(command: string, cwd?: string) {
+	const result = search(command, cwd);
+	assert.equal(result?.block, true, command);
+	assert.match(result.reason, /`rg -uu <pattern> <paths>`/, command);
+	assert.match(result.reason, /`-uu` includes ignored and hidden files, as grep does/, command);
+}
+
+test("bloquea un grep recursivo fuera de un repositorio y pide rg -uu", () => {
+	blocksSearch(`grep -rl childThreadId ${outside}`);
+	blocksSearch("grep -r Foo .");
+	blocksSearch("grep -R Foo");
+	blocksSearch("grep -rn --include=*.jsonl 'a|b' . 2>/dev/null | head -5");
+	blocksSearch("LC_ALL=C egrep -i --recursive Foo .");
+	blocksSearch("ls; /usr/bin/grep --dereference-recursive Foo . | wc -l");
+	blocksSearch(`cd ${outside} && grep -c -r Foo .`, ctx.cwd);
+	blocksSearch("echo $(grep -rl Foo .)");
+	blocksSearch("grep -rl Foo $HOME/");
+	blocksSearch(`grep -rl Foo ${outside}/$name`);
+});
+
+test("bloquea un grep sobre un fichero de 50 MB o más sin leerlo", () => {
+	blocksSearch("grep -c Foo big.jsonl");
+	blocksSearch(`grep -a -o -E '.{0,200}(a|b).{0,200}' ${outside}/big.jsonl`);
+	blocksSearch("egrep Foo small.txt big.jsonl | head");
+	blocksSearch("grep Foo < big.jsonl");
+	blocksSearch("n=$(grep -c Foo big.jsonl)");
+	blocksSearch("date | grep Foo big.jsonl");
+});
+
+test("deja pasar la búsqueda que no es lenta", () => {
+	passes("grep Foo small.txt");
+	passes("grep -rn Foo small.txt");
+	passes("grep -c Foo under.jsonl");
+	passes("grep -c Foo missing.txt");
+	passes("ps aux | grep -i node");
+	passes("cat big.jsonl | grep -m 1 Foo");
+	passes("git log | grep -E 'fix|feat' | head");
+	passes('ssh host "grep -r Foo /var/log"');
+	passes("ssh host grep -r Foo /var/log");
+	passes("docker exec api grep -r Foo /app");
+	passes("docker compose exec -T api sh -c 'grep -r Foo .'");
+	passes("rg -uu Foo .");
+	passes("rg Foo big.jsonl");
+	passes("git commit -m 'drop grep -r Foo .'");
+	passes("python3 - <<'E'\ngrep -r Foo .\nE\necho ok");
+	// Un dispositivo no es un árbol, y de una ruta que empieza por variable o cadena no se sabe dónde está.
+	passes('grep -rn "" /dev/null');
+	passes('W=/x/wt; cd $W; grep -rn route .');
+	passes('cd "$W" && grep -rn route src');
+	passes('grep -rn route "$W/src" ${W}/docs');
+	passes("cd $(npm root -g)/pi && grep -rn tool_call dist");
+	// Dentro de un repositorio manda la regla de siempre, que deja pasar los recuentos.
+	passes("grep -r Foo . | wc -l", ctx.cwd);
+});
+
+test("sin rg en el PATH no bloquea nada nuevo", () => {
+	for (const command of ["grep -r Foo .", "grep -c Foo big.jsonl"]) {
+		assert.equal(search(command, outside, outside), undefined, command);
+		assert.equal(search(command, outside, ""), undefined, command);
+		assert.equal(search(command, outside, `${outside}:${bin}`)?.block, true, command);
+	}
+	assert.match(search("cat src/App.ts", ctx.cwd, outside).reason, /`cat` is not run through bash/);
+});
+
+test("el aviso de la búsqueda lenta dice que no corrió ninguna parte", () => {
+	assert.match(search("git status && grep -r Foo .").reason, /^Blocked before running: no part of this command ran\. /);
 });

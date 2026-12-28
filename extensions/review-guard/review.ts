@@ -148,7 +148,7 @@ export function rebuild(entries: readonly unknown[]): ReviewState {
 	const state = new ReviewState();
 	const inputs = new Map<string, unknown>();
 	// El lanzamiento de un verifier cuenta desde que su llamada acaba bien, con la hora del mensaje que la hizo.
-	// ponytail: la hora del mensaje es anterior a la del tool_call. Con ejecución en paralelo coincide con el vivo, porque pi prepara
+	// Límite: la hora del mensaje es anterior a la del tool_call. Con ejecución en paralelo coincide con el vivo, porque pi prepara
 	// todas las llamadas antes de ejecutar ninguna. En secuencial, un cambio del mismo mensaje previo al lanzamiento queda sin cubrir:
 	// de más bloqueo, nunca de menos. Para igualarlo haría falta la hora del tool_call, que la sesión no guarda.
 	const pending = new Map<string, number>();

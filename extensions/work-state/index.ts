@@ -21,7 +21,7 @@ export const ledgerPath = (sessionId: string) => join(stateDir(), `${sessionId.r
 const args = (words: string[]) => words.filter((word) => !word.startsWith("-"));
 
 // Los eventos de git de una orden bash. Cada tramo es una orden simple: `git [-C dir] <sub> ...`.
-// ponytail: las comillas ya se quitaron, así que un nombre con espacios no se lee entero.
+// Límite: las comillas ya se quitaron, así que un nombre con espacios no se lee entero.
 export function parseGit(command: string, cwd: string): Entry[] {
 	const found: Entry[] = [];
 	for (const segment of commandSegments(command)) {

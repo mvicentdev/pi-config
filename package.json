@@ -6,13 +6,8 @@
     "test": "node --test --import ./test-loader.mjs 'extensions/*/*.test.ts' 'vendor/pi-subagents/test/*.test.ts' docs/*.test.mjs && python3 -m unittest discover -s evals/flow && python3 -m unittest discover -s evals/tasks"
   },
   "dependencies": {
-    "@amaster.ai/pi-attachments": "^0.1.18",
-    "@dietrichgebert/ponytail": "github:DietrichGebert/ponytail",
     "@ff-labs/pi-fff": "^0.11.0",
-    "agent-simple-english": "0.8.0",
-    "nanoid": "^5.1.16",
-    "pi-btw": "^0.6.0",
-    "pi-mermaid": "^0.3.0"
+    "agent-simple-english": "0.8.0"
   },
   "peerDependencies": {
     "@sinclair/typebox": "*",
@@ -22,16 +17,10 @@
     "extensions": [
       "./extensions",
       "./vendor/pi-subagents/src/index.ts",
-      "./node_modules/@amaster.ai/pi-attachments/dist/index.js",
-      "./node_modules/@dietrichgebert/ponytail/pi-extension/index.js",
-      "./node_modules/@ff-labs/pi-fff/src/index.ts",
-      "./node_modules/pi-btw/extensions/btw.ts",
-      "./node_modules/pi-mermaid/index.ts"
+      "./node_modules/@ff-labs/pi-fff/src/index.ts"
     ],
     "skills": [
-      "./skills",
-      "./node_modules/@dietrichgebert/ponytail/skills",
-      "./node_modules/pi-btw/skills"
+      "./skills"
     ]
   }
 }

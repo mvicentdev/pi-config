@@ -3,6 +3,7 @@
 // El prompt pide rutas absolutas porque los `cd` a otra copia causaban la mayoría de los bloqueos.
 // Una orden que bloquea credentials-guard se le deja a él, para que su aviso no dependa del orden de carga.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { fixedSleepBlock } from "./sleep.ts";
 import { credentialsReason } from "../credentials-guard/credentials.ts";
 import { excludedInChild } from "../shared/t3.ts";
 import { blockReason, FILE_COMMANDS, fileCommand } from "./guard.ts";
@@ -27,6 +28,8 @@ export default function bashGuard(pi: ExtensionAPI) {
 	pi.on("tool_call", (event, ctx) => {
 		if (event.toolName !== "bash" || excludedInChild("bash-guard", ctx)) return undefined;
 		if (credentialsReason(String(event.input.command ?? ""))) return undefined;
+		const waiting = fixedSleepBlock(String(event.input.command ?? ""));
+		if (waiting) return waiting;
 		const blocked = fileCommand(String(event.input.command ?? ""), ctx.cwd);
 		if (!blocked) return undefined;
 		return { block: true, reason: blockReason(blocked, ctx.cwd) };

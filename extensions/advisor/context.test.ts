@@ -1,4 +1,3 @@
-// node --test extensions/advisor/context.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssistantMessage, Message } from "@earendil-works/pi-ai";

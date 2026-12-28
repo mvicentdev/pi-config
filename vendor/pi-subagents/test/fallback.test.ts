@@ -1,4 +1,3 @@
-// node --test vendor/pi-subagents/test/run-test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withFallback } from "../src/fallback.ts";

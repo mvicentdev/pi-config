@@ -542,9 +542,10 @@ def script_answers(ev, cwd=None):
 
     # O7: a launch that passes a model, thinking or target is a signal, not a verdict. A raise is allowed when the user
     # asks, after a failure, or for the final review (the verifier), so those pass and the values go in the note.
-    # ponytail: the user ask is any non-automated message naming a model, thinking or effort. Judge the rest by reading.
-    # ponytail: FAILURE_WORD counts any of fail, fails, failed, failure, error, stopped or aborted in an automated message
-    # as a failure, so a report that only cites one of those words frees a raise. Ceiling: read the raise against the
+    #
+    # Limit: the user ask is any non-automated message naming a model, thinking or effort. Judge the rest by reading.
+    # Limit: FAILURE_WORD counts any of fail, fails, failed, failure, error, stopped or aborted in an automated message
+    # as a failure. So a report that only cites one of those words frees a raise. Ceiling: read the raise against the
     # failure it cites.
     if not agents:
         out["O7"] = ans("n.a.")
@@ -635,7 +636,7 @@ def script_answers(ev, cwd=None):
 
 # ---------------------------------------------------------------- outcome measures
 
-# ponytail: every pattern below is a heuristic on Spanish and English text. Read the flagged entries before you act.
+# Limit: every pattern below is a heuristic on Spanish and English text. Read the flagged entries before you act.
 PUBLISH_ASK = re.compile(r"fusion|fusión|\bsubo\b|\bsubir|solicitud|publi", re.I)
 PRODUCT_ASK = re.compile(r"apru|confirm|spec|copy|registr|anot|decision|contrato|palet|textos|acept|mapa|imput|cuenta"
                          r"|guard|figuras|«", re.I)

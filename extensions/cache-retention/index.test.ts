@@ -1,4 +1,3 @@
-// node --test extensions/cache-retention/index.test.mjs
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";

@@ -1,4 +1,3 @@
-// node --test extensions/subagent-models/run-test.mjs
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";

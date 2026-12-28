@@ -31,7 +31,7 @@ export default function blockStop(pi: ExtensionAPI) {
 		started.delete(event.toolCallId);
 		repeats = key === last ? repeats + 1 : 1;
 		last = key;
-		// ponytail: un error de validación o un aborto también acaba sin durationMs y cuenta como bloqueo.
+		// Límite: un error de validación o un aborto también acaba sin durationMs y cuenta como bloqueo.
 		if (event.isError && event.durationMs === undefined) blocks++;
 		else if (!event.isError) blocks = 0;
 		if (blocks >= LIMIT || repeats >= LIMIT) stopped.add(event.toolCallId);

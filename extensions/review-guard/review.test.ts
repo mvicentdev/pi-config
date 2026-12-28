@@ -1,4 +1,3 @@
-// node --test extensions/review-guard/review.test.ts
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";

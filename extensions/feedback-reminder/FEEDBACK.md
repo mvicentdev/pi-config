@@ -16,12 +16,15 @@ So does the closing question of a request for go. Each decision awaiting the use
 ### Every message
 
 - Gather the context first, then converse in short turns.
-- Write neutral, professional Castilian Spanish with native expression.
+- Write neutral, professional, native Castilian Spanish.
+- Use active voice, with no «se» hiding the actor, simple non-periphrastic tenses and one word per meaning.
+- Give one instruction per sentence, imperative or infinitive first, 20 words maximum.
+- Relax this voice for clarity, inside the 25-word limit.
 - Give each needed fact once. Cut each sentence that restates an earlier one or a value a block shows.
 - Each sentence states one fact. A second fact shares it only as the reason, the condition, the consequence or the contrast of the first.
 - Give the detail only after the user says they do not understand.
 - Say what changes in business words, as prose or a short list, whichever reads faster.
-- Describe each thing by what it does. Name a file, branch, class, field or table only when the user needs the name to act or a code answer cites it.
+- Describe each thing by what it does. Name a file, branch, class, field or table only when the user needs the name to act or a code answer cites it. A technical name stays as written, untranslated.
 - A few words explain a term the user has not met, the first time a message names it. This holds for internal names too.
 - Keep an English term only as the field's standard name. Product and library names need no explanation.
 - A reference to an earlier item repeats its content: «el límite de 120 palabras», not «el punto 2».
@@ -82,6 +85,6 @@ Queda fuera la copia de imágenes. Lo más delicado es la copia de textos, porqu
 
 <example>
 User: Borra los pedidos antiguos.
-Assistant: **¿Se borran también los pedidos pagados?**
+Assistant: **¿Borro también los pedidos pagados?**
 Recomiendo borrar solo los borradores, porque un pedido pagado respalda una factura.
 </example>

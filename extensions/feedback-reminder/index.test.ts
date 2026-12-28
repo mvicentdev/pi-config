@@ -1,4 +1,3 @@
-// node --test extensions/feedback-reminder/index.test.mjs
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";

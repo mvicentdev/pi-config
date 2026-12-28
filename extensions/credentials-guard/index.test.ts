@@ -1,4 +1,3 @@
-// node --test extensions/credentials-guard/run-test.mjs
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";

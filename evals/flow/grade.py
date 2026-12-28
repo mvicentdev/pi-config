@@ -897,10 +897,26 @@ def rules_reverts(repo, versions, days=7):
             continue
         if target in date:
             reverted.setdefault(target, []).append((d, h))
-    window, out, ref = datetime.timedelta(days=days), {}, rules_ref(repo)
+    # The graph is read once: a rev-list per version costs more with every commit.
+    parents = {h: p for h, *p in map(str.split, git_out(repo, "rev-list", "--all", "--parents").splitlines())}
+    on_main = set(git_out(repo, "rev-list", rules_ref(repo)).split())
+
+    def history(h):
+        """h and every commit it reaches."""
+        seen, todo = set(), [h]
+        while todo:
+            x = todo.pop()
+            if x not in seen:
+                seen.add(x)
+                todo += parents.get(x, [])
+        return seen
+
+    window, out = datetime.timedelta(days=days), {}
     for _, v in versions:
-        members = git_out(repo, "rev-list", v, "--not", v + "^1").split() or [v]
-        later = set(git_out(repo, "rev-list", ref, "--not", v).split())     # on main, after the version
+        mine = history(v)
+        own = mine - (history(parents[v][0]) if parents.get(v) else set())
+        members = [x for x in parents if x in own]                          # in the order rev-list gives
+        later = on_main - mine                                              # on main, after the version
         out[v] = next((h for x in members for d, h in reverted.get(x, []) if h in later and d - date[x] <= window), None)
     return out
 

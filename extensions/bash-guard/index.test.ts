@@ -246,6 +246,16 @@ test("el aviso de la búsqueda lenta dice cómo escribirla en rg", () => {
 	assert.doesNotMatch(reason, /-L\b/);
 });
 
+// La regla de siempre corre antes: una orden escrita como dice el aviso no puede caer en ella.
+test("el rg que dice el aviso pasa el guard desde un repositorio", () => {
+	const { reason } = search("grep -rl --include='*.jsonl' foo ~/.pi/agent/sessions", ctx.cwd);
+	const include = reason.match(/use `?([^\s`]+)`? for --include/)[1];
+	const glob = include.includes("<glob>") ? include.replace("<glob>", "*.jsonl") : `${include} '*.jsonl'`;
+	passes(`rg -uuu -l ${glob} foo ~/.pi/agent/sessions`, ctx.cwd);
+	const noFilename = reason.match(/(--[\w-]+) replaces -h/)[1];
+	passes(`rg -uuu ${noFilename} foo ~/.pi/agent/sessions`, ctx.cwd);
+});
+
 test("una orden enorme no atasca las expresiones de la regla", () => {
 	const command = `grep x ${"*".repeat(100_000)}`;
 	const start = performance.now();

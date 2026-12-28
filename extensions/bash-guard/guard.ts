@@ -190,7 +190,7 @@ export function slowSearch(command: string, cwd: string, inRepo: (path: string) 
 const SLOW_SEARCH_REASON = [
 	"Blocked before running: no part of this command ran. This `grep` searches the session history or a file of 50 MB or more; rg is many times faster.",
 	"Run it as `rg -uuu <pattern> <paths>`: `-uuu` searches ignored, hidden and binary files, as grep does.",
-	"Drop -r, -E, -h and -I (in rg they mean something else; --no-filename replaces -h) and use -g for --include.",
+	"Drop -r, -E, -h and -I (in rg they mean something else; --no-filename replaces -h) and use `--glob='<glob>'` for --include.",
 	"rg takes extended syntax: `|`, `{n,m}`, `+`, `?` and `( )` are operators without a backslash, and a backslash makes them literal.",
 ].join(" ");
 

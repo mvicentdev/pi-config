@@ -75,6 +75,7 @@ A reader spots a page made by default at a glance, so each visual choice serves 
 - Spacing, rules and type sizes separate the content. A card holds one repeated item and never sits inside another.
 - The main content takes the largest area. Secondary details stay compact.
 - Literata sets headings and DM Sans sets text. Geist Mono sets labels, figures, code and literal values.
+- A tool that produces a document, such as an invoice, is the exception. Lato sets its text and EB Garamond its title, on screen and in the PDF.
 - Fonts load from Google Fonts with a system fallback, the only outside request a page makes.
 - A code sample shows syntax highlighting as in a code editor, in both themes. Spans inside the page colour it, with no library.
 - Icons come from one set with one stroke weight. They mark each control the user acts on, or clarify a state.

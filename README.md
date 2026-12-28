@@ -87,6 +87,8 @@ Adaptan pi a la aplicación que lo ejecuta. Fuera de ella no hacen nada.
 | `_t3-threads` | Dentro de T3 Code, cada subagente corre en su propio hilo, con el modelo y el razonamiento de su rol |
 | `orca-liveness` | Avisa a Orca de que quedan subagentes en segundo plano, para que no apague pi |
 
+`_t3-threads` lleva guion bajo para listarse antes que las demás. Pi no ordena las extensiones, y sus hooks `input` y `tool_call` pueden depender de ese orden.
+
 `shared/` no es una extensión. Guarda el código que importan las demás.
 
 ## Ficheros de cada usuario
@@ -118,7 +120,8 @@ npm ci
 npm test
 ```
 
-`npm test` ejecuta todas las pruebas. Necesita pi instalado, porque algunas cargan sus módulos desde `npm root -g`.
+`npm test` ejecuta todas las pruebas. Necesita pi instalado, porque `test-loader.mjs` carga sus módulos desde `npm root -g`.
+Una prueba nueva se llama `*.test.ts`, junto al fichero que prueba. `npm test` la encuentra sin cambiar `package.json`.
 
 Cada cambio va en un worktree propio, que comparte los módulos del clon:
 

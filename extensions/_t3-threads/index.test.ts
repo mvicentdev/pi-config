@@ -1,4 +1,3 @@
-// node --test extensions/_t3-threads/run-test.mjs
 import assert from "node:assert/strict";
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

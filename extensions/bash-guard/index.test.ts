@@ -1,4 +1,3 @@
-// node --test extensions/bash-guard/run-test.mjs
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

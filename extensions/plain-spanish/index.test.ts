@@ -1,4 +1,3 @@
-// node --test extensions/plain-spanish/run-test.mjs
 import assert from "node:assert/strict";
 import { execSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";

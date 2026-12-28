@@ -1,4 +1,3 @@
-// node --test extensions/shared/t3.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { markedRole, parseWake, roleMarker, THREAD_ROLES, threadRole } from "./t3.ts";

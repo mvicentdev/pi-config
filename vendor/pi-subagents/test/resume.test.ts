@@ -1,4 +1,3 @@
-// node --test vendor/pi-subagents/test/run-test.mjs
 // Each test builds its own managers, so the tests run in any order.
 import assert from "node:assert/strict";
 import { test } from "node:test";

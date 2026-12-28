@@ -1,4 +1,3 @@
-// node --test extensions/subagent-models/table.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { effective, fallbackFor, fallbackModel, withChoice } from "./table.ts";

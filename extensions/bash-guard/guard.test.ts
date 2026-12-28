@@ -1,4 +1,3 @@
-// node --test extensions/bash-guard/guard.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blockReason, fileCommand, insideRepository } from "./guard.ts";

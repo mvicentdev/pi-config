@@ -6,9 +6,9 @@ export const FILE_COMMANDS = new Set(["cat", "sed", "grep", "egrep", "rg", "find
 const KEYWORDS = new Set(["do", "then", "else", "time", "!", "{", "("]);
 
 // Heredocs y cadenas son texto. Se conserva lo que sigue al delimitador, como una redirección.
-export const stripHeredocs = (command: string) => command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, " $3");
 const stripLiterals = (command: string) =>
-	stripHeredocs(command)
+	command
+		.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|$)/g, " $3")
 		.replace(/'[^']*'|"(?:\\.|[^"\\])*"/g, "''");
 
 // Los tramos de una orden compuesta, sin el texto de cadenas ni heredocs. Cada uno puede ser una tubería.

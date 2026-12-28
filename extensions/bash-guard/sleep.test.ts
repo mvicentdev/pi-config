@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
 import bashGuard from "./index.ts";
+import { fixedSleep } from "./sleep.ts";
 
 // La prueba no depende del hilo de T3 en el que corra quien la lanza.
 delete process.env.T3CODE_THREAD_ID;
@@ -40,16 +41,33 @@ test("bloquea un sleep de 60 s o más fuera de un bucle", () => {
 	blocks("sleep 45 && \\\n  sleep 75");
 });
 
+test("lo que el análisis entiende alrededor no esconde el sleep", () => {
+	blocks('echo "$(date "+%s") $((1 + 2)) `id -u`"; sleep 90');
+	blocks("echo $(date) `id`; sleep 90");
+	blocks("diff <(ls a) <(ls b)\nsleep 90");
+	blocks("files=()\nsleep 90");
+	blocks("cat <<A <<'B-2'\nx\nA\ny\nB-2\nsleep 90");
+	blocks("cat <<-\\EOF\n\tx\n\tEOF\nsleep 90");
+	blocks("Q() { echo; }; sleep 90; Q");
+	blocks("sh(){ ls; }\n(sh a; sleep 90)");
+	blocks("function q {\n  ls\n}\nsleep 90");
+});
+
 test("el aviso del sleep dice qué hacer en su lugar, con un bucle que funciona y pasa el guard", () => {
 	const { reason } = bash("sleep 300 && tail log");
 	assert.match(reason, /^Blocked before running: no part of this command ran\. /);
 	assert.match(reason, /Run the command itself in the foreground, with a `timeout`/);
 	assert.match(reason, /checks every 2 s and has a limit/);
-	const loop = reason.match(/`(for i in .*; done)`/)?.[1] as string;
-	passes(loop.replace("PID", "4242"));
+	assert.match(reason, /`<command> > \/tmp\/run\.log 2>&1 & echo \$!`/);
+	assert.match(reason, /`\$!` does not reach a later call/);
+	assert.match(reason, /another call with `timeout: 1900`/);
+	const loop = reason.match(/`(\[ PID .*; done)`/)?.[1] as string;
+	passes(loop.replaceAll("PID", "4242"));
+	// Sin sustituir PID falla a la vista, y no parece que el trabajo haya acabado.
+	assert.throws(() => execFileSync("/bin/bash", ["-c", loop], { stdio: "pipe" }), /PID: integer expression expected/);
 	// El bucle del aviso, tal cual, espera a un proceso real de 1 s y vuelve.
 	const start = Date.now();
-	execFileSync("/bin/bash", ["-c", `sleep 1 >/dev/null & ${loop.replace("PID", "$!")}; ! kill -0 $! 2>/dev/null`]);
+	execFileSync("/bin/bash", ["-c", `sleep 1 >/dev/null & ${loop.replaceAll("PID", "$!")}; ! kill -0 $! 2>/dev/null`]);
 	assert.ok(Date.now() - start < 10_000);
 });
 
@@ -81,4 +99,45 @@ test("deja pasar la espera corta, en bucle, variable o desenganchada, y la palab
 	passes("./scripts/sleep-300 && ls sleep 300");
 	passes("ssh host 'sleep 300'");
 	passes("docker exec api sleep 300");
+});
+
+test("el texto de un heredoc no bloquea", () => {
+	passes("cat > f <<\\EOF\nsleep 90\nEOF");
+	passes("cat > f <<'EOF-1'\nsleep 90\nEOF-1");
+	passes('cat > f <<"END X"\nsleep 90\nEND X');
+	passes("cat <<A <<B\nx\nA\nsleep 90\nB");
+	passes('git commit -m "$(cat <<\'EOF\'\nsay "hi\nsleep 300\nEOF\n)"');
+	passes("cat <<EOF\n  EOF\nsleep 90\nEOF");
+});
+
+test("ante la duda, la orden pasa", () => {
+	passes('echo "$(printf "a; sleep 90; b")"');
+	passes('echo "`printf "a; sleep 90; b"`"');
+	passes("echo $(date) sleep 90");
+	passes("echo `date` sleep 90");
+	passes("f() { sleep 90; }; f &");
+	passes("f () {\n  sleep 90\n}\nwhile true; do f; done");
+	passes("function f { sleep 90; }; f &");
+	passes("echo $'a\\'b; sleep 90; c'");
+	passes('echo "sin cerrar; sleep 90');
+});
+
+test("el coste crece con el tamaño de la orden, no con su cuadrado", () => {
+	const line = 'if [ -f "$f" ]; then echo "$(basename "$f") ${n}" | tee -a /tmp/log; fi # it\'s done\n';
+	for (const command of [
+		"${".repeat(51_200),
+		line.repeat(Math.ceil(204_800 / line.length)),
+		`<<A\n${" \n".repeat(51_200)}`,
+		"<<A ".repeat(25_600),
+		"do ".repeat(34_000),
+	]) {
+		const start = performance.now();
+		fixedSleep(command);
+		assert.ok(performance.now() - start < 50, `${command.slice(0, 20)}: ${performance.now() - start} ms`);
+	}
+});
+
+test("la regla nunca lanza, y si falla deja pasar", () => {
+	assert.doesNotThrow(() => fixedSleep("{ sleep 90;".repeat(300_000)));
+	assert.equal(fixedSleep(undefined as never), null);
 });
